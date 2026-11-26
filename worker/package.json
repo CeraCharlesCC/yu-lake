@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "../scripts/wrangler.sh deploy",
     "check": "node --check src/index.js && node --check test/school.test.js && node --check test/room.test.js",
     "test": "node --test"
   },
