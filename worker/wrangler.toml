@@ -3,10 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-11-26"
 workers_dev = true
 
-# Set this to the origin of the GitHub Pages site after deployment.
-# Example: "https://your-account.github.io"
+# GitHub Pages origin for this project.
 [vars]
-ALLOWED_ORIGINS = ""
+ALLOWED_ORIGINS = "https://ceracharlescc.github.io"
 
 [[durable_objects.bindings]]
 name = "ROOMS"
