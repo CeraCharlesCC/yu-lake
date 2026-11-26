@@ -59,6 +59,8 @@ test("feed text is broadcast temporarily but never persisted with fish-school st
 
   assert.equal(feedResult.accepted, true);
   assert.equal(feedEvent.text, secret);
+  assert.equal(feedEvent.parentId, "yu-lake-founder");
+  assert.equal(observedEvent.parentId, feedEvent.parentId);
   assert.equal(observedEvent.text, secret);
   assert.ok(feedEventIndex >= 0 && feedEventIndex < stateIndex);
   assert.equal(observer.sent.some((message) => message.type === "feed-result"), false);
@@ -132,4 +134,26 @@ test("the founder is never removed when the room reaches its school limit", asyn
   assert.equal(room.schools.length, 48);
   assert.equal(room.schools.filter((school) => school.id === "yu-lake-founder").length, 1);
   assert.ok(room.schools.some((school) => school.ancestorId === "yu-lake-founder"));
+});
+
+test("living descendants eat subsequent feed; expired fish never do", async () => {
+  const now = Date.now();
+  const initialSchools = [
+    { id: "living", species: "shii", count: 3, size: 1, bornAt: now - 10000, expiresAt: now + 60000 },
+    { id: "dying", species: "paper", count: 2, size: 1, bornAt: now - 1000, expiresAt: now + 1000 },
+    { id: "dead", species: "yu", count: 2, size: 1, bornAt: now - 1000, expiresAt: now - 1 }
+  ];
+  const socket = createSocket();
+  const room = new Room(createContext([socket], initialSchools), {});
+  await room.ready;
+  assert.equal(room.schools.find(school => school.id === "living").species, "yu");
+  assert.equal(room.schools.find(school => school.id === "dying").species, "yu");
+  await room.handleMessage(socket, JSON.stringify({ type: "feed", requestId: "next", text: "food" }));
+  assert.equal(socket.sent.find(message => message.type === "feed-event").parentId, "living");
+  assert.ok(room.schools.every(school => school.species === "yu"));
+  const otherSocket = createSocket();
+  const emptyRoom = new Room(createContext([otherSocket], [initialSchools[1]]), {});
+  await emptyRoom.ready;
+  await emptyRoom.handleMessage(otherSocket, JSON.stringify({ type: "feed", requestId: "fallback", text: "food" }));
+  assert.equal(otherSocket.sent.find(message => message.type === "feed-event").parentId, "yu-lake-founder");
 });

@@ -4,7 +4,7 @@
   --paper: #f8f6ee;
   --ink: #46514d;
   --ink-soft: #78827c;
-  --rule: rgba(133, 160, 169, 0.25);
+  --rule: rgba(133, 160, 169, 0.20);
   --margin-rule: rgba(179, 119, 109, 0.38);
   --button-paper: #f1eee4;
   font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
@@ -49,6 +49,7 @@ html, body {
   isolation: isolate;
   background-color: var(--paper);
   background-image:
+    radial-gradient(ellipse at 52% 46%, rgba(182, 207, 194, 0.14), transparent 72%),
     linear-gradient(to right,
       transparent 0,
       transparent 67px,
@@ -110,73 +111,125 @@ html, body {
 
 .feed-echo {
   position: absolute;
-  max-width: 45%;
-  max-height: 76px;
-  overflow: hidden;
-  padding: 4px 7px 5px;
-  border-bottom: 1px solid rgba(126, 143, 132, 0.35);
-  background: rgba(248, 246, 238, 0.68);
-  box-shadow: 0 1px 3px rgba(70, 81, 77, 0.035);
-  color: rgba(75, 91, 81, 0.9);
-  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
-  font-size: 12px;
-  letter-spacing: 0.035em;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  animation: feed-echo-lift 8s ease-out forwards;
+  width: 1px;
+  height: 1px;
+  color: #8e7551;
+  pointer-events: none;
 }
 
-.feed-echo--eaten {
-  animation: feed-echo-eaten 680ms ease-in forwards;
+.feed-echo__text {
+  position: absolute;
+  bottom: 10px;
+  left: 0;
+  width: max-content;
+  max-width: min(236px, 64vw);
+  max-height: 85px;
+  overflow: hidden;
+  padding: 6px 10px 7px;
+  border-bottom: 1px solid rgba(161, 132, 87, 0.44);
+  border-radius: 3px 3px 1px 1px;
+  background: rgba(248, 246, 238, 0.94);
+  box-shadow: 0 3px 12px rgba(95, 81, 53, 0.07);
+  color: #776548;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  animation: feed-settle 420ms ease-out both;
 }
+
+.feed-echo__ripple {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border: 1px solid #b69a68;
+  border-radius: 50%;
+  background: rgba(184, 151, 91, 0.17);
+  transform: translate(-50%, -50%);
+}
+
+.feed-echo__ripple::before,
+.feed-echo__ripple::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border: 1px solid rgba(177, 149, 95, 0.65);
+  border-radius: 50%;
+  animation: feed-ripple 2s ease-out infinite;
+}
+
+.feed-echo__ripple::after { animation-delay: -1s; }
+.feed-echo--noticed .feed-echo__ripple::before,
+.feed-echo--noticed .feed-echo__ripple::after { animation-duration: 1.2s; }
+
+.feed-echo--eaten .feed-echo__text { animation: feed-consume 680ms cubic-bezier(0.55, 0, 0.75, 0.4) both; }
+.feed-echo--eaten .feed-echo__ripple { animation: feed-splash 780ms ease-out both; }
+.feed-echo--eaten .feed-echo__ripple::before,
+.feed-echo--eaten .feed-echo__ripple::after { animation: none; }
 
 .school {
   position: absolute;
-  display: flex;
-  align-items: center;
-  gap: var(--school-gap, 2px);
-  color: rgba(101, 126, 112, var(--school-opacity));
-  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
-  font-size: var(--school-font-size, 17px);
+  width: 1em;
+  height: 1em;
+  color: hsl(var(--school-hue, 164) 25% 38%);
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", "Hiragino Mincho Pro", serif;
+  font-size: var(--school-font-size, 24px);
   line-height: 1;
   white-space: nowrap;
-  transform-origin: center;
-  animation:
-    school-swim var(--swim-duration) ease-in-out var(--swim-delay) infinite alternate,
-    school-fade var(--life-remaining) linear forwards;
-  will-change: transform;
+  transform: translate(-50%, -50%) rotate(var(--school-tilt, 0deg));
+  transition: transform 400ms ease, color 250ms ease;
   user-select: none;
-}
-
-.school--seeking,
-.school--feeding {
-  z-index: 3;
-}
-
-.school--seeking {
-  transition:
-    left var(--seek-duration, 1800ms) cubic-bezier(0.2, 0.72, 0.25, 1),
-    top var(--seek-duration, 1800ms) cubic-bezier(0.2, 0.72, 0.25, 1);
-}
-
-.school--shii { color: rgba(126, 137, 128, var(--school-opacity)); }
-.school--paper { color: rgba(137, 126, 112, var(--school-opacity)); }
-
-.school__fish {
-  display: inline-block;
-  animation:
-    fish-wiggle 2.8s ease-in-out var(--fish-delay) infinite alternate,
-    fish-arrive 560ms cubic-bezier(0.2, 0.75, 0.25, 1) var(--arrival-delay, 0ms) both;
-  transform: translateY(var(--fish-nudge));
 }
 
 .school--founder {
   z-index: 2;
-  color: rgba(153, 126, 76, var(--school-opacity));
-  text-shadow: 0 1px 0 rgba(255, 252, 237, 0.9), 0 0 10px rgba(175, 145, 91, 0.24);
-  animation: school-swim var(--swim-duration) ease-in-out var(--swim-delay) infinite alternate;
+  color: #9b7742;
+  text-shadow: 0 1px 0 #fff9eb, 0 0 14px rgba(180, 142, 74, 0.22);
 }
+
+.school--seeking,
+.school--feeding { z-index: 3; }
+
+.school--seeking { color: hsl(var(--school-hue, 164) 33% 31%); }
+.school--founder.school--seeking { color: #95703b; }
+
+.school--seeking::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2.3em;
+  height: 0.7em;
+  transform-origin: 100% 50%;
+  border-radius: 50%;
+  border-block: 1px solid currentColor;
+  opacity: 0;
+  animation: swim-wake 950ms ease-out infinite;
+}
+
+.school__fish {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  transform: translate(-50%, -50%) translate(var(--fish-x), var(--fish-y)) scale(var(--fish-scale));
+  animation: fish-wiggle 2.7s ease-in-out var(--fish-delay) infinite alternate;
+}
+
+.school__fish--newborn {
+  animation:
+    fish-wiggle 2.7s ease-in-out var(--fish-delay) infinite alternate,
+    fish-unfold 900ms cubic-bezier(0.14, 0.75, 0.25, 1) var(--arrival-delay) both;
+}
+
+.school--seeking .school__fish { animation-duration: 650ms; }
+.school--feeding .school__fish { animation: fish-nibble 240ms ease-in-out 3 alternate; }
 
 .feed-bag {
   position: absolute;
@@ -396,44 +449,55 @@ textarea:focus-visible {
   letter-spacing: 0.06em;
 }
 
-@keyframes school-swim {
-  from { transform: translate3d(0, 0, 0) rotate(-3deg); }
-  to { transform: translate3d(var(--drift-x), var(--drift-y), 0) rotate(3deg); }
+@keyframes feed-settle {
+  from { opacity: 0; transform: translate(-50%, -10px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
-@keyframes school-fade {
-  from { opacity: var(--school-opacity); }
-  to { opacity: 0; }
+@keyframes feed-ripple {
+  from { opacity: 0.7; transform: scale(0.55); }
+  to { opacity: 0; transform: scale(2.6); }
 }
 
-@keyframes feed-echo-lift {
-  0% { opacity: 0; transform: translate3d(0, 7px, 0); }
-  10% { opacity: 0.92; }
-  72% { opacity: 0.84; }
-  100% { opacity: 0; transform: translate3d(0, -15px, 0); }
+@keyframes feed-consume {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  45% { opacity: 0.8; transform: translate(-50%, 4px) scale(0.64, 0.55); }
+  100% { opacity: 0; transform: translate(-50%, 12px) scale(0.06); }
 }
 
-@keyframes feed-echo-eaten {
-  to { opacity: 0; filter: blur(2px); transform: translate3d(0, -3px, 0) scale(0.94); }
+@keyframes feed-splash {
+  from { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -50%) scale(8); }
+}
+
+@keyframes swim-wake {
+  from { opacity: 0.22; transform: translate(-100%, -50%) rotate(var(--wake-angle)) translateX(-0.45em) scale(0.55, 0.7); }
+  to { opacity: 0; transform: translate(-100%, -50%) rotate(var(--wake-angle)) translateX(-1.2em) scale(1, 1.5); }
 }
 
 @keyframes fish-wiggle {
-  from { transform: translateY(var(--fish-nudge)) rotate(-4deg); }
-  to { transform: translateY(calc(var(--fish-nudge) * -1)) rotate(4deg); }
+  from { rotate: -6deg; }
+  to { rotate: 6deg; }
 }
 
-@keyframes fish-arrive {
-  from { opacity: 0; filter: blur(2px); }
-  to { opacity: 1; filter: blur(0); }
+@keyframes fish-unfold {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.15); }
+  25% { opacity: 1; }
+  to { opacity: 1; transform: translate(-50%, -50%) translate(var(--fish-x), var(--fish-y)) scale(var(--fish-scale)); }
+}
+
+@keyframes fish-nibble {
+  from { rotate: -8deg; scale: 0.94; }
+  to { rotate: 7deg; scale: 1.12; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .feed-echo { animation: none; }
-  .feed-echo--eaten { animation: feed-echo-eaten 0.01ms linear forwards; }
-  .school { animation: school-fade var(--life-remaining) linear forwards; }
-  .school--founder { animation: none; }
-  .school--seeking { transition-duration: 0.01ms; }
-  .school__fish { animation: none; }
+  .school, .school--seeking::before, .school__fish, .feed-echo__text, .feed-echo__ripple,
+  .feed-echo__ripple::before, .feed-echo__ripple::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .feed-echo--eaten .feed-echo__text, .feed-echo--eaten .feed-echo__ripple { opacity: 0; }
 }
 
 @keyframes compose-shade-in {
@@ -451,6 +515,7 @@ textarea:focus-visible {
     width: 100%;
     box-shadow: none;
     background-image:
+      radial-gradient(ellipse at 52% 46%, rgba(182, 207, 194, 0.14), transparent 72%),
       linear-gradient(to right,
         transparent 0,
         transparent 34px,

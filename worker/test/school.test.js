@@ -10,7 +10,7 @@ test("feed text produces only a compact fish-school state", () => {
     "ancestorId", "bornAt", "count", "expiresAt", "id", "size", "species"
   ]);
   assert.equal(school.ancestorId, "yu-lake-founder");
-  assert.ok(["yu", "shii", "paper"].includes(school.species));
+  assert.equal(school.species, "yu");
   assert.ok(school.count >= 2 && school.count <= 6);
   assert.ok(school.size >= 0.72 && school.size <= 1.42);
   assert.equal(school.bornAt, 1_000_000);
@@ -23,4 +23,10 @@ test("longer feed is bounded and invalid feed is rejected", () => {
   assert.ok(school.expiresAt - school.bornAt <= 600_000);
   assert.throws(() => createSchoolFromFeed(" ", 10_000));
   assert.throws(() => createSchoolFromFeed("あ".repeat(501), 10_000));
+});
+
+test("every feed creates yu, regardless of its content", () => {
+  for (const text of ["ゆ", "しぃし", "paper", "水面", "hello", "123"]) {
+    assert.equal(createSchoolFromFeed(text).species, "yu");
+  }
 });

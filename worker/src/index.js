@@ -63,7 +63,6 @@ export function createSchoolFromFeed(text, now = Date.now()) {
   if (length < 1 || length > MAX_FEED_LENGTH) throw new Error("入力は1〜500文字にしてください。");
 
   const hash = hashText(normalized);
-  const species = ["yu", "shii", "paper"][hash % 3];
   const count = 2 + ((hash >>> 5) % 5);
   const size = Number((0.72 + Math.min(0.55, length / 180) + ((hash >>> 11) % 15) / 100).toFixed(2));
   const lifetime = 180_000 + Math.min(420_000, length * 7_000);
@@ -71,7 +70,7 @@ export function createSchoolFromFeed(text, now = Date.now()) {
   return {
     id: crypto.randomUUID(),
     ancestorId: FOUNDER_ID,
-    species,
+    species: "yu",
     count,
     size,
     bornAt: now,
@@ -86,13 +85,12 @@ function normalizeSchool(raw) {
   if (raw.id === FOUNDER_ID) {
     return createFounder(Number.isFinite(bornAt) ? bornAt : 0);
   }
-  if (!["yu", "shii", "paper"].includes(raw.species)) return null;
   const expiresAt = Number(raw.expiresAt);
   if (!Number.isFinite(bornAt) || !Number.isFinite(expiresAt) || expiresAt <= bornAt) return null;
   return {
     id: raw.id,
     ancestorId: FOUNDER_ID,
-    species: raw.species,
+    species: "yu",
     count: Math.max(1, Math.min(8, Math.floor(Number(raw.count) || 1))),
     size: Math.max(0.55, Math.min(1.6, Number(raw.size) || 1)),
     bornAt,
@@ -267,6 +265,11 @@ export class Room {
 
     // The raw text is deliberately not attached to a school, logged, or stored.
     this.schools = this.schools.filter((item) => item.id === FOUNDER_ID || item.expiresAt > now);
+    // Existing descendants may eat too, as long as they will survive the
+    // short feeding animation. The permanent founder is the last resort.
+    const parent = this.schools.filter((item) => item.id !== FOUNDER_ID && item.expiresAt > now + 5000)
+      .sort((a, b) => b.bornAt - a.bornAt)[0];
+    const parentId = parent?.id || FOUNDER_ID;
     this.schools.push(school);
     this.schools = keepFounderAndNewestSchools(this.schools, now);
 
@@ -280,7 +283,7 @@ export class Room {
     await this.scheduleNextAlarm();
     this.send(socket, { type: "feed-result", requestId, accepted: true });
     // Share the submitted text as a transient event; never persist it with the school.
-    this.broadcast({ type: "feed-event", schoolId: school.id, createdAt: now, text });
+    this.broadcast({ type: "feed-event", schoolId: school.id, parentId, createdAt: now, text });
     this.broadcastState();
   }
 
