@@ -7,8 +7,9 @@ test("feed text produces only a compact fish-school state", () => {
   const school = createSchoolFromFeed(secret, 1_000_000);
 
   assert.deepEqual(Object.keys(school).sort(), [
-    "bornAt", "count", "expiresAt", "id", "size", "species"
+    "ancestorId", "bornAt", "count", "expiresAt", "id", "size", "species"
   ]);
+  assert.equal(school.ancestorId, "yu-lake-founder");
   assert.ok(["yu", "shii", "paper"].includes(school.species));
   assert.ok(school.count >= 2 && school.count <= 6);
   assert.ok(school.size >= 0.72 && school.size <= 1.42);

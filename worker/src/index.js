@@ -5,6 +5,7 @@ const MAX_FEEDS_PER_MINUTE = 8;
 const MAX_MESSAGES_PER_MINUTE = 60;
 const MIN_FEED_INTERVAL_MS = 900;
 const MAX_SCHOOLS = 48;
+const FOUNDER_ID = "yu-lake-founder";
 const ROOM_PATTERN = /^[a-zA-Z0-9_-]{1,40}$/;
 const PEER_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
 
@@ -36,6 +37,26 @@ function hashText(value) {
   return hash >>> 0;
 }
 
+function createFounder(now = Date.now()) {
+  return {
+    id: FOUNDER_ID,
+    species: "yu",
+    count: 1,
+    size: 1.12,
+    bornAt: now,
+    expiresAt: null,
+    permanent: true
+  };
+}
+
+function keepFounderAndNewestSchools(schools, now = Date.now()) {
+  const founder = schools.find((school) => school.id === FOUNDER_ID) || createFounder(now);
+  const newestSchools = schools
+    .filter((school) => school.id !== FOUNDER_ID)
+    .slice(-(MAX_SCHOOLS - 1));
+  return [founder, ...newestSchools].sort((a, b) => a.bornAt - b.bornAt);
+}
+
 export function createSchoolFromFeed(text, now = Date.now()) {
   const normalized = String(text).normalize("NFC").trim();
   const length = Array.from(normalized).length;
@@ -49,6 +70,7 @@ export function createSchoolFromFeed(text, now = Date.now()) {
 
   return {
     id: crypto.randomUUID(),
+    ancestorId: FOUNDER_ID,
     species,
     count,
     size,
@@ -60,12 +82,16 @@ export function createSchoolFromFeed(text, now = Date.now()) {
 function normalizeSchool(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (typeof raw.id !== "string" || raw.id.length > 100) return null;
-  if (!["yu", "shii", "paper"].includes(raw.species)) return null;
   const bornAt = Number(raw.bornAt);
+  if (raw.id === FOUNDER_ID) {
+    return createFounder(Number.isFinite(bornAt) ? bornAt : 0);
+  }
+  if (!["yu", "shii", "paper"].includes(raw.species)) return null;
   const expiresAt = Number(raw.expiresAt);
   if (!Number.isFinite(bornAt) || !Number.isFinite(expiresAt) || expiresAt <= bornAt) return null;
   return {
     id: raw.id,
+    ancestorId: FOUNDER_ID,
     species: raw.species,
     count: Math.max(1, Math.min(8, Math.floor(Number(raw.count) || 1))),
     size: Math.max(0.55, Math.min(1.6, Number(raw.size) || 1)),
@@ -117,7 +143,9 @@ export class Room {
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const stored = await ctx.storage.get("schools");
       this.schools = Array.isArray(stored) ? stored.map(normalizeSchool).filter(Boolean) : [];
-      await this.pruneExpired(true);
+      this.schools = keepFounderAndNewestSchools(this.schools);
+      await this.pruneExpired(false);
+      await this.persistSchools();
       await this.scheduleNextAlarm();
     });
   }
@@ -238,10 +266,9 @@ export class Room {
     }
 
     // The raw text is deliberately not attached to a school, logged, or stored.
-    this.schools = this.schools.filter((item) => item.expiresAt > now);
+    this.schools = this.schools.filter((item) => item.id === FOUNDER_ID || item.expiresAt > now);
     this.schools.push(school);
-    this.schools.sort((a, b) => a.bornAt - b.bornAt);
-    if (this.schools.length > MAX_SCHOOLS) this.schools.splice(0, this.schools.length - MAX_SCHOOLS);
+    this.schools = keepFounderAndNewestSchools(this.schools, now);
 
     socket.serializeAttachment({
       ...nextAttachment,
@@ -259,9 +286,11 @@ export class Room {
 
   async pruneExpired(persist = true) {
     const now = Date.now();
-    const remaining = this.schools.filter((school) => school.expiresAt > now);
-    const changed = remaining.length !== this.schools.length;
-    this.schools = remaining;
+    const remaining = this.schools.filter((school) => school.id === FOUNDER_ID || school.expiresAt > now);
+    const nextSchools = keepFounderAndNewestSchools(remaining, now);
+    const changed = nextSchools.length !== this.schools.length
+      || nextSchools.some((school, index) => school.id !== this.schools[index]?.id);
+    this.schools = nextSchools;
     if (changed && persist) await this.persistSchools();
     return changed;
   }
@@ -271,11 +300,12 @@ export class Room {
   }
 
   async scheduleNextAlarm() {
-    if (this.schools.length === 0) {
+    const expiringSchools = this.schools.filter((school) => school.id !== FOUNDER_ID);
+    if (expiringSchools.length === 0) {
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    const nextExpiry = Math.min(...this.schools.map((school) => school.expiresAt));
+    const nextExpiry = Math.min(...expiringSchools.map((school) => school.expiresAt));
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 100, nextExpiry));
   }
 

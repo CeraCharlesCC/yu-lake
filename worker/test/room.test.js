@@ -20,8 +20,8 @@ function createSocket() {
   };
 }
 
-function createContext(sockets) {
-  const stored = new Map();
+function createContext(sockets, initialSchools = []) {
+  const stored = new Map([["schools", structuredClone(initialSchools)]]);
   const ctx = {
     stored,
     storage: {
@@ -59,10 +59,74 @@ test("feed text is broadcast temporarily but never persisted with fish-school st
   assert.equal(feedEvent.text, secret);
   assert.equal(observedEvent.text, secret);
   assert.equal(observer.sent.some((message) => message.type === "feed-result"), false);
-  assert.equal(persisted.length, 1);
-  assert.deepEqual(Object.keys(persisted[0]).sort(), [
-    "bornAt", "count", "expiresAt", "id", "size", "species"
+  assert.equal(persisted.length, 2);
+  const spawnedSchool = persisted.find((school) => school.id !== "yu-lake-founder");
+  assert.deepEqual(Object.keys(spawnedSchool).sort(), [
+    "ancestorId", "bornAt", "count", "expiresAt", "id", "size", "species"
   ]);
+  assert.equal(spawnedSchool.ancestorId, "yu-lake-founder");
+  assert.equal(persisted.filter((school) => school.id === "yu-lake-founder").length, 1);
   assert.ok(!JSON.stringify(persisted).includes(secret));
   assert.ok(!JSON.stringify(persisted).includes("text"));
+});
+
+test("the founder is seeded once, persists forever, and does not schedule expiry", async () => {
+  const expiredSchool = {
+    id: "expired-school",
+    species: "yu",
+    count: 2,
+    size: 1,
+    bornAt: 1,
+    expiresAt: 2
+  };
+  const ctx = createContext([], [expiredSchool]);
+  const room = new Room(ctx, {});
+  await room.ready;
+
+  const founders = room.schools.filter((school) => school.id === "yu-lake-founder");
+  assert.equal(founders.length, 1);
+  assert.equal(founders[0].count, 1);
+  assert.equal(founders[0].permanent, true);
+  assert.equal(founders[0].expiresAt, null);
+  assert.deepEqual(ctx.stored.get("schools"), room.schools);
+  assert.equal(ctx.stored.has("alarm"), false);
+
+  const originalBornAt = founders[0].bornAt;
+  const restartedRoom = new Room(ctx, {});
+  await restartedRoom.ready;
+  assert.equal(restartedRoom.schools.filter((school) => school.id === "yu-lake-founder").length, 1);
+  assert.equal(restartedRoom.schools.find((school) => school.id === "yu-lake-founder").bornAt, originalBornAt);
+
+  await room.pruneExpired(true);
+  assert.equal(room.schools.filter((school) => school.id === "yu-lake-founder").length, 1);
+  assert.equal(room.schools.some((school) => school.id === "expired-school"), false);
+});
+
+test("the founder is never removed when the room reaches its school limit", async () => {
+  const now = Date.now();
+  const initialSchools = Array.from({ length: 48 }, (_, index) => ({
+    id: "school-" + index,
+    species: "yu",
+    count: 2,
+    size: 1,
+    bornAt: now + index,
+    expiresAt: now + 600_000 + index
+  }));
+  const socket = createSocket();
+  const ctx = createContext([socket], initialSchools);
+  const room = new Room(ctx, {});
+  await room.ready;
+
+  assert.equal(room.schools.length, 48);
+  assert.equal(room.schools.filter((school) => school.id === "yu-lake-founder").length, 1);
+
+  await room.handleMessage(socket, JSON.stringify({
+    type: "feed",
+    requestId: "request-limit-0001",
+    text: "new descendant"
+  }));
+
+  assert.equal(room.schools.length, 48);
+  assert.equal(room.schools.filter((school) => school.id === "yu-lake-founder").length, 1);
+  assert.ok(room.schools.some((school) => school.ancestorId === "yu-lake-founder"));
 });

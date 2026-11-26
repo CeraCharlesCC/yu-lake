@@ -150,8 +150,17 @@ html, body {
 
 .school__fish {
   display: inline-block;
-  animation: fish-wiggle 2.8s ease-in-out var(--fish-delay) infinite alternate;
+  animation:
+    fish-wiggle 2.8s ease-in-out var(--fish-delay) infinite alternate,
+    fish-arrive 560ms cubic-bezier(0.2, 0.75, 0.25, 1) var(--arrival-delay, 0ms) both;
   transform: translateY(var(--fish-nudge));
+}
+
+.school--founder {
+  z-index: 2;
+  color: rgba(153, 126, 76, var(--school-opacity));
+  text-shadow: 0 1px 0 rgba(255, 252, 237, 0.9), 0 0 10px rgba(175, 145, 91, 0.24);
+  animation: school-swim var(--swim-duration) ease-in-out var(--swim-delay) infinite alternate;
 }
 
 .feed-bag {
@@ -160,27 +169,33 @@ html, body {
   right: 34px;
   bottom: calc(22px + env(safe-area-inset-bottom));
   display: inline-flex;
-  min-width: 91px;
-  min-height: 49px;
+  min-width: 116px;
+  min-height: 62px;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 8px 14px;
+  gap: 10px;
+  padding: 10px 19px;
   border: 1px solid #aab0a5;
-  border-radius: 3px;
+  border-radius: 4px;
   background: rgba(244, 241, 231, 0.96);
-  box-shadow: 0 2px 5px rgba(57, 54, 46, 0.06);
+  box-shadow: 0 3px 9px rgba(57, 54, 46, 0.09);
   color: #56635b;
   cursor: pointer;
   font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  transition: background-color 140ms ease, transform 140ms ease;
+  font-size: 14px;
+  letter-spacing: 0.13em;
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
   -webkit-tap-highlight-color: transparent;
 }
 
-.feed-bag:hover { background: #eeece2; }
-.feed-bag:active { transform: translateY(1px); }
+.feed-bag:hover {
+  transform: translateY(-2px);
+  border-color: #929f94;
+  background: #f5f2e9;
+  box-shadow: 0 5px 13px rgba(57, 54, 46, 0.12);
+}
+.feed-bag:active { transform: translateY(0) scale(0.97); }
+.feed-bag.is-open { background: #eeece2; }
 .feed-bag:focus-visible,
 .send-button:focus-visible,
 textarea:focus-visible {
@@ -189,8 +204,8 @@ textarea:focus-visible {
 }
 
 .feed-bag__icon {
-  width: 23px;
-  height: 23px;
+  width: 27px;
+  height: 27px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -222,6 +237,8 @@ textarea:focus-visible {
   backdrop-filter: blur(1.5px);
 }
 
+.compose-layer:not([hidden]) { animation: compose-shade-in 180ms ease-out both; }
+
 .stage.canvas-controls-overlay > .compose-layer {
   inset: 0 auto auto 50%;
   width: min(100%, 900px);
@@ -249,6 +266,8 @@ textarea:focus-visible {
     transparent 36px,
     transparent 40px);
   box-shadow: 0 8px 26px rgba(53, 54, 47, 0.12);
+  animation: compose-card-in 260ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+  transform-origin: center;
 }
 
 .compose-card h2 {
@@ -384,6 +403,21 @@ textarea:focus-visible {
   to { transform: translateY(calc(var(--fish-nudge) * -1)) rotate(4deg); }
 }
 
+@keyframes fish-arrive {
+  from { opacity: 0; filter: blur(2px); }
+  to { opacity: 1; filter: blur(0); }
+}
+
+@keyframes compose-shade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes compose-card-in {
+  from { opacity: 0; transform: translateY(9px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 @media (max-width: 600px) {
   .paper {
     width: 100%;
@@ -417,18 +451,13 @@ textarea:focus-visible {
   .feed-bag {
     right: 17px;
     bottom: calc(16px + env(safe-area-inset-bottom));
-    min-width: 85px;
-    min-height: 47px;
+    min-width: 108px;
+    min-height: 58px;
+    gap: 9px;
+    padding: 9px 16px;
+    font-size: 13px;
   }
+  .feed-bag__icon { width: 25px; height: 25px; }
   .compose-layer { align-items: end; padding: 12px; }
   .compose-card { padding: 19px 18px 15px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
 }

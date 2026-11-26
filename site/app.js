@@ -2,6 +2,7 @@
   "use strict";
 
   const MAX_TEXT_LENGTH = 500;
+  const FOUNDER_ID = "yu-lake-founder";
   const stage = document.getElementById("stage");
   const paper = document.getElementById("paper");
   const aquarium = document.getElementById("aquarium");
@@ -140,20 +141,46 @@
     if (!raw || typeof raw !== "object") return null;
     if (typeof raw.id !== "string" || raw.id.length > 100) return null;
     if (!Object.prototype.hasOwnProperty.call(SPECIES, raw.species)) return null;
+    const bornAt = Number(raw.bornAt);
+    if (raw.id === FOUNDER_ID) {
+      return {
+        id: FOUNDER_ID,
+        species: "yu",
+        count: 1,
+        size: 1.12,
+        bornAt: Number.isFinite(bornAt) ? bornAt : 0,
+        expiresAt: null,
+        permanent: true
+      };
+    }
     const count = Math.max(1, Math.min(8, Math.floor(Number(raw.count) || 1)));
     const size = Math.max(0.55, Math.min(1.6, Number(raw.size) || 1));
-    const bornAt = Number(raw.bornAt);
     const expiresAt = Number(raw.expiresAt);
     if (!Number.isFinite(bornAt) || !Number.isFinite(expiresAt) || expiresAt <= bornAt) return null;
-    return { id: raw.id, species: raw.species, count, size, bornAt, expiresAt };
+    return { id: raw.id, ancestorId: FOUNDER_ID, species: raw.species, count, size, bornAt, expiresAt };
+  }
+
+  function ensureFounder() {
+    if (schools.has(FOUNDER_ID)) return;
+    schools.set(FOUNDER_ID, {
+      id: FOUNDER_ID,
+      species: "yu",
+      count: 1,
+      size: 1.12,
+      bornAt: 0,
+      expiresAt: null,
+      permanent: true
+    });
   }
 
   function formatSchool(school, now) {
     const layout = clientLayout(school);
-    const life = Math.max(1, school.expiresAt - school.bornAt);
-    const remaining = Math.max(0, Math.min(1, (school.expiresAt - now) / life));
+    const permanent = school.id === FOUNDER_ID;
+    const life = permanent ? 1 : Math.max(1, school.expiresAt - school.bornAt);
+    const remaining = permanent ? 1 : Math.max(0, Math.min(1, (school.expiresAt - now) / life));
     const element = document.createElement("div");
     element.className = "school school--" + school.species;
+    if (permanent) element.classList.add("school--founder");
     element.setAttribute("aria-hidden", "true");
     element.style.left = layout.x + "%";
     element.style.top = layout.y + "%";
@@ -162,10 +189,11 @@
     element.style.setProperty("--swim-duration", layout.duration + "s");
     element.style.setProperty("--swim-delay", layout.delay + "s");
     element.style.setProperty("--school-size", String(school.size));
-    element.style.setProperty("--school-opacity", String(0.3 + remaining * 0.5));
-    element.style.setProperty("--school-font-size", (window.matchMedia("(max-width: 600px)").matches ? 18 : 21) * school.size + "px");
+    element.style.setProperty("--school-opacity", String(permanent ? 0.96 : 0.3 + remaining * 0.5));
+    const baseFontSize = permanent ? 27 : window.matchMedia("(max-width: 600px)").matches ? 18 : 21;
+    element.style.setProperty("--school-font-size", baseFontSize * school.size + "px");
     element.style.setProperty("--school-gap", 3 * school.size + "px");
-    element.style.setProperty("--life-remaining", Math.max(0.1, school.expiresAt - now) / 1000 + "s");
+    if (!permanent) element.style.setProperty("--life-remaining", Math.max(0.1, school.expiresAt - now) / 1000 + "s");
 
     const glyphs = SPECIES[school.species];
     for (let index = 0; index < school.count; index += 1) {
@@ -174,6 +202,7 @@
       fish.textContent = glyphs[(layout.seed + index) % glyphs.length];
       fish.style.setProperty("--fish-delay", (index * -0.37) + "s");
       fish.style.setProperty("--fish-nudge", ((index % 3) - 1) * 3 + "px");
+      fish.style.setProperty("--arrival-delay", (index * 85) + "ms");
       element.append(fish);
     }
     return element;
@@ -182,8 +211,9 @@
   function scheduleExpiry() {
     if (expiryTimer) window.clearTimeout(expiryTimer);
     expiryTimer = null;
-    if (schools.size === 0) return;
-    const nextExpiry = Math.min(...Array.from(schools.values(), (school) => school.expiresAt));
+    const expiringSchools = Array.from(schools.values()).filter((school) => school.id !== FOUNDER_ID);
+    if (expiringSchools.length === 0) return;
+    const nextExpiry = Math.min(...expiringSchools.map((school) => school.expiresAt));
     const delay = Math.max(100, Math.min(2147483000, nextExpiry - (Date.now() + serverClockOffset) + 50));
     expiryTimer = window.setTimeout(() => {
       renderSchools();
@@ -235,7 +265,7 @@
   function renderSchools() {
     const now = Date.now() + serverClockOffset;
     for (const [id, school] of schools) {
-      if (school.expiresAt <= now) schools.delete(id);
+      if (id !== FOUNDER_ID && school.expiresAt <= now) schools.delete(id);
     }
 
     const ordered = Array.from(schools.values()).sort((a, b) => a.bornAt - b.bornAt);
@@ -282,8 +312,9 @@
       schools.clear();
       payload.schools.forEach((rawSchool) => {
         const school = normalizeSchool(rawSchool);
-        if (school && school.expiresAt > Date.now() + serverClockOffset) schools.set(school.id, school);
+        if (school && (school.id === FOUNDER_ID || school.expiresAt > Date.now() + serverClockOffset)) schools.set(school.id, school);
       });
+      ensureFounder();
       renderSchools();
       if (socket && socket.readyState === WebSocket.OPEN) updatePresence(payload.connections);
       return;
@@ -385,12 +416,14 @@
     const connected = socket && socket.readyState === WebSocket.OPEN;
     setComposerMessage(!signalUrl ? "サーバー未設定" : connected ? "" : "接続中");
     composeLayer.hidden = false;
+    feedBag.classList.add("is-open");
     updateComposerState();
     window.requestAnimationFrame(() => messageInput.focus());
   }
 
   function closeComposer() {
     composeLayer.hidden = true;
+    feedBag.classList.remove("is-open");
     feedBag.focus();
   }
 
@@ -426,6 +459,8 @@
 
   function start() {
     if (!mountHtmlInCanvas()) return;
+    ensureFounder();
+    renderSchools();
     bindComposer();
     updateComposerState();
     if (signalUrl) connectToServer();
