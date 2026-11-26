@@ -21,6 +21,10 @@
   const peerId = createId();
 
   const schools = new Map();
+  const schoolElements = new Map();
+  const schoolGrowthTimers = new Map();
+  const schoolSeekTimers = new Map();
+  const feedEvents = new Map();
   let socket = null;
   let reconnectTimer = null;
   let reconnectAttempt = 0;
@@ -34,6 +38,9 @@
   const feedEchoTimers = new Map();
   const MAX_FEED_ECHOES = 10;
   const FEED_ECHO_LIFETIME = 8000;
+  const FEED_EATEN_LIFETIME = 680;
+  // The server count is immediate; this interval only controls how it appears locally.
+  const FISH_ARRIVAL_INTERVAL = 145;
 
   const SPECIES = Object.freeze({
     yu: ["ゆ", "ゅ"],
@@ -173,7 +180,20 @@
     });
   }
 
-  function formatSchool(school, now) {
+  function appendSchoolFish(school, record, staggerArrival) {
+    const index = record.renderedCount;
+    const glyphs = SPECIES[school.species];
+    const fish = document.createElement("span");
+    fish.className = "school__fish";
+    fish.textContent = glyphs[(record.layout.seed + index) % glyphs.length];
+    fish.style.setProperty("--fish-delay", (index * -0.37) + "s");
+    fish.style.setProperty("--fish-nudge", ((index % 3) - 1) * 3 + "px");
+    fish.style.setProperty("--arrival-delay", staggerArrival ? (index * 85) + "ms" : "0ms");
+    record.element.append(fish);
+    record.renderedCount += 1;
+  }
+
+  function createSchoolElement(school, now, initialFishCount = school.count) {
     const layout = clientLayout(school);
     const permanent = school.id === FOUNDER_ID;
     const life = permanent ? 1 : Math.max(1, school.expiresAt - school.bornAt);
@@ -191,21 +211,133 @@
     element.style.setProperty("--school-size", String(school.size));
     element.style.setProperty("--school-opacity", String(permanent ? 0.96 : 0.3 + remaining * 0.5));
     const baseFontSize = permanent ? 27 : window.matchMedia("(max-width: 600px)").matches ? 18 : 21;
-    element.style.setProperty("--school-font-size", baseFontSize * school.size + "px");
-    element.style.setProperty("--school-gap", 3 * school.size + "px");
+    const schoolFontSize = baseFontSize * school.size;
+    const schoolGap = 3 * school.size;
+    element.style.setProperty("--school-font-size", schoolFontSize + "px");
+    element.style.setProperty("--school-gap", schoolGap + "px");
     if (!permanent) element.style.setProperty("--life-remaining", Math.max(0.1, school.expiresAt - now) / 1000 + "s");
 
-    const glyphs = SPECIES[school.species];
-    for (let index = 0; index < school.count; index += 1) {
-      const fish = document.createElement("span");
-      fish.className = "school__fish";
-      fish.textContent = glyphs[(layout.seed + index) % glyphs.length];
-      fish.style.setProperty("--fish-delay", (index * -0.37) + "s");
-      fish.style.setProperty("--fish-nudge", ((index % 3) - 1) * 3 + "px");
-      fish.style.setProperty("--arrival-delay", (index * 85) + "ms");
-      element.append(fish);
+    const expectedWidth = school.count * schoolFontSize + Math.max(0, school.count - 1) * schoolGap;
+    const record = { element, layout, renderedCount: 0, expectedWidth };
+    const count = Math.max(0, Math.min(school.count, initialFishCount));
+    for (let index = 0; index < count; index += 1) appendSchoolFish(school, record, !permanent);
+    return record;
+  }
+
+  function scheduleSchoolGrowth(school, record) {
+    if (record.renderedCount >= school.count || schoolGrowthTimers.has(school.id)) return;
+
+    const addNextFish = () => {
+      schoolGrowthTimers.delete(school.id);
+      if (schoolElements.get(school.id) !== record) return;
+      const currentSchool = schools.get(school.id);
+      if (!currentSchool || record.renderedCount >= currentSchool.count) return;
+      appendSchoolFish(currentSchool, record, false);
+      requestCanvasPaint();
+      if (record.renderedCount < currentSchool.count) {
+        const timer = window.setTimeout(addNextFish, FISH_ARRIVAL_INTERVAL);
+        schoolGrowthTimers.set(school.id, timer);
+      }
+    };
+
+    const timer = window.setTimeout(addNextFish, FISH_ARRIVAL_INTERVAL);
+    schoolGrowthTimers.set(school.id, timer);
+  }
+
+  function syncSchoolFishCount(school, record) {
+    while (record.renderedCount > school.count) {
+      record.element.lastElementChild?.remove();
+      record.renderedCount -= 1;
     }
-    return element;
+    if (record.renderedCount >= school.count) {
+      const timer = schoolGrowthTimers.get(school.id);
+      if (timer) window.clearTimeout(timer);
+      schoolGrowthTimers.delete(school.id);
+      return;
+    }
+    if (record.renderedCount < school.count) scheduleSchoolGrowth(school, record);
+  }
+
+  function markFeedEaten(feedEvent) {
+    if (!feedEvent || feedEvent.eaten) return;
+    feedEvent.eaten = true;
+    if (feedEvents.get(feedEvent.schoolId) === feedEvent) feedEvents.delete(feedEvent.schoolId);
+
+    const echo = feedEvent.element;
+    if (!echo.isConnected) return;
+    echo.classList.add("feed-echo--eaten");
+    const previousTimer = feedEchoTimers.get(echo);
+    if (previousTimer) window.clearTimeout(previousTimer);
+    const timer = window.setTimeout(() => {
+      feedEchoTimers.delete(echo);
+      echo.remove();
+      updateCanvasAnimation();
+      requestCanvasPaint();
+    }, FEED_EATEN_LIFETIME);
+    feedEchoTimers.set(echo, timer);
+  }
+
+  function moveSchoolToFeed(schoolId, record, feedEvent) {
+    if (!feedEvent || !feedEvent.element.isConnected || !record.element.isConnected) return;
+    const aquariumRect = aquarium.getBoundingClientRect();
+    const schoolRect = record.element.getBoundingClientRect();
+    const feedRect = feedEvent.element.getBoundingClientRect();
+    const width = aquariumRect.width || aquarium.clientWidth;
+    const height = aquariumRect.height || aquarium.clientHeight;
+    if (!width || !height) return;
+
+    const startLeft = record.element.offsetLeft;
+    const startTop = record.element.offsetTop;
+    const schoolWidth = Math.max(schoolRect.width, record.expectedWidth || schoolRect.width);
+    const targetLeft = Math.max(0, Math.min(width - schoolWidth,
+      feedRect.left - aquariumRect.left + feedRect.width / 2 - schoolWidth / 2));
+    const targetTop = Math.max(0, Math.min(height - schoolRect.height,
+      feedRect.top - aquariumRect.top + feedRect.height / 2 - schoolRect.height / 2));
+    const distance = Math.hypot(targetLeft - startLeft, targetTop - startTop);
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = reducedMotion ? 180 : Math.round(Math.max(950, Math.min(2400, 850 + distance * 1.05)));
+
+    const previousTimer = schoolSeekTimers.get(schoolId);
+    if (previousTimer) window.clearTimeout(previousTimer);
+    record.element.style.left = startLeft + "px";
+    record.element.style.top = startTop + "px";
+    record.element.style.setProperty("--seek-duration", duration + "ms");
+    record.element.classList.add("school--seeking");
+    void record.element.offsetWidth;
+    window.requestAnimationFrame(() => {
+      if (schoolElements.get(schoolId) !== record) return;
+      record.element.style.left = targetLeft + "px";
+      record.element.style.top = targetTop + "px";
+    });
+
+    const timer = window.setTimeout(() => {
+      schoolSeekTimers.delete(schoolId);
+      if (schoolElements.get(schoolId) !== record) return;
+      record.element.classList.remove("school--seeking");
+      record.element.classList.add("school--feeding");
+      record.element.style.left = targetLeft + "px";
+      record.element.style.top = targetTop + "px";
+      markFeedEaten(feedEvent);
+      requestCanvasPaint();
+      const feedingTimer = window.setTimeout(() => {
+        schoolSeekTimers.delete(schoolId);
+        if (schoolElements.get(schoolId) === record) record.element.classList.remove("school--feeding");
+        requestCanvasPaint();
+      }, FEED_EATEN_LIFETIME);
+      schoolSeekTimers.set(schoolId, feedingTimer);
+    }, duration + 90);
+    schoolSeekTimers.set(schoolId, timer);
+  }
+
+  function removeSchoolElement(schoolId, record) {
+    const growthTimer = schoolGrowthTimers.get(schoolId);
+    if (growthTimer) window.clearTimeout(growthTimer);
+    schoolGrowthTimers.delete(schoolId);
+    const seekTimer = schoolSeekTimers.get(schoolId);
+    if (seekTimer) window.clearTimeout(seekTimer);
+    schoolSeekTimers.delete(schoolId);
+    record.element.remove();
+    schoolElements.delete(schoolId);
   }
 
   function scheduleExpiry() {
@@ -225,7 +357,7 @@
       window.clearInterval(canvasPaintTimer);
       canvasPaintTimer = null;
     }
-    if (canvas && (schools.size > 0 || feedEchoes.childElementCount > 0)) {
+    if (canvas && (schoolElements.size > 0 || feedEchoes.childElementCount > 0)) {
       canvasPaintTimer = window.setInterval(requestCanvasPaint, 50);
     }
   }
@@ -242,22 +374,33 @@
     echo.style.left = (6 + (seed % 4500) / 100) + "%";
     echo.style.top = (8 + ((seed >>> 8) % 6000) / 100) + "%";
     feedEchoes.append(echo);
+    const feedEvent = { schoolId: payload.schoolId, element: echo, eaten: false };
+    feedEvents.set(payload.schoolId, feedEvent);
 
     while (feedEchoes.childElementCount > MAX_FEED_ECHOES) {
       const oldest = feedEchoes.firstElementChild;
       const timer = feedEchoTimers.get(oldest);
       if (timer) window.clearTimeout(timer);
       feedEchoTimers.delete(oldest);
+      for (const [schoolId, event] of feedEvents) {
+        if (event.element === oldest) feedEvents.delete(schoolId);
+      }
       oldest.remove();
     }
 
     const timer = window.setTimeout(() => {
       echo.remove();
       feedEchoTimers.delete(echo);
+      if (feedEvents.get(payload.schoolId) === feedEvent) feedEvents.delete(payload.schoolId);
       updateCanvasAnimation();
       requestCanvasPaint();
     }, FEED_ECHO_LIFETIME);
     feedEchoTimers.set(echo, timer);
+    const existingSchool = schoolElements.get(payload.schoolId);
+    if (existingSchool) {
+      feedEvents.delete(payload.schoolId);
+      moveSchoolToFeed(payload.schoolId, existingSchool, feedEvent);
+    }
     updateCanvasAnimation();
     requestCanvasPaint();
   }
@@ -268,12 +411,28 @@
       if (id !== FOUNDER_ID && school.expiresAt <= now) schools.delete(id);
     }
 
+    for (const [id, record] of schoolElements) {
+      if (!schools.has(id)) removeSchoolElement(id, record);
+    }
+
     const ordered = Array.from(schools.values()).sort((a, b) => a.bornAt - b.bornAt);
-    aquarium.replaceChildren();
-    if (ordered.length > 0) {
-      const fragment = document.createDocumentFragment();
-      ordered.forEach((school) => fragment.append(formatSchool(school, now)));
-      aquarium.append(fragment);
+    for (const school of ordered) {
+      let record = schoolElements.get(school.id);
+      if (!record) {
+        // feed-event is broadcast before state, so its echo can guide this new school.
+        const feedEvent = feedEvents.get(school.id);
+        const initialFishCount = feedEvent ? Math.min(1, school.count) : school.count;
+        record = createSchoolElement(school, now, initialFishCount);
+        schoolElements.set(school.id, record);
+        aquarium.append(record.element);
+        if (feedEvent) {
+          feedEvents.delete(school.id);
+          scheduleSchoolGrowth(school, record);
+          moveSchoolToFeed(school.id, record, feedEvent);
+        }
+      } else {
+        syncSchoolFishCount(school, record);
+      }
     }
 
     scheduleExpiry();
@@ -476,6 +635,10 @@
     if (canvasPaintTimer) window.clearInterval(canvasPaintTimer);
     feedEchoTimers.forEach((timer) => window.clearTimeout(timer));
     feedEchoTimers.clear();
+    schoolGrowthTimers.forEach((timer) => window.clearTimeout(timer));
+    schoolGrowthTimers.clear();
+    schoolSeekTimers.forEach((timer) => window.clearTimeout(timer));
+    schoolSeekTimers.clear();
     if (socket) {
       try { socket.close(1000, "page hidden"); } catch (_error) { /* Already closed. */ }
     }

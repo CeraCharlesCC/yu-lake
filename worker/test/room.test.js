@@ -53,11 +53,14 @@ test("feed text is broadcast temporarily but never persisted with fish-school st
   const feedResult = socket.sent.find((message) => message.type === "feed-result");
   const feedEvent = socket.sent.find((message) => message.type === "feed-event");
   const observedEvent = observer.sent.find((message) => message.type === "feed-event");
+  const feedEventIndex = socket.sent.findIndex((message) => message.type === "feed-event");
+  const stateIndex = socket.sent.findIndex((message) => message.type === "state");
   const persisted = ctx.stored.get("schools");
 
   assert.equal(feedResult.accepted, true);
   assert.equal(feedEvent.text, secret);
   assert.equal(observedEvent.text, secret);
+  assert.ok(feedEventIndex >= 0 && feedEventIndex < stateIndex);
   assert.equal(observer.sent.some((message) => message.type === "feed-result"), false);
   assert.equal(persisted.length, 2);
   const spawnedSchool = persisted.find((school) => school.id !== "yu-lake-founder");
