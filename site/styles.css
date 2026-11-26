@@ -1,0 +1,434 @@
+:root {
+  color-scheme: light;
+  --desk: #e9e5dc;
+  --paper: #f8f6ee;
+  --ink: #46514d;
+  --ink-soft: #78827c;
+  --rule: rgba(133, 160, 169, 0.25);
+  --margin-rule: rgba(179, 119, 109, 0.38);
+  --button-paper: #f1eee4;
+  font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* { box-sizing: border-box; }
+button, textarea { font: inherit; }
+button { color: inherit; }
+[hidden] { display: none !important; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--desk);
+  color: var(--ink);
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--desk);
+}
+
+.paper {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 900px);
+  height: 100vh;
+  height: 100dvh;
+  margin: 0 auto;
+  overflow: hidden;
+  isolation: isolate;
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right,
+      transparent 0,
+      transparent 67px,
+      var(--margin-rule) 67px,
+      var(--margin-rule) 68px,
+      transparent 68px),
+    repeating-linear-gradient(to bottom,
+      transparent 0,
+      transparent 35px,
+      var(--rule) 35px,
+      var(--rule) 36px,
+      transparent 36px,
+      transparent 40px);
+  box-shadow: 0 0 28px rgba(57, 54, 46, 0.08);
+}
+
+.paper__header {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 40px 38px 0 94px;
+}
+
+.paper__title { padding-top: 0; }
+
+.paper__title h1 {
+  margin: 0;
+  color: #45514b;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", "Hiragino Mincho Pro", serif;
+  font-size: clamp(30px, 5vw, 39px);
+  font-weight: 500;
+  letter-spacing: 0.13em;
+  line-height: 40px;
+}
+
+.paper__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.aquarium {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.feed-echoes {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.feed-echo {
+  position: absolute;
+  max-width: 45%;
+  max-height: 76px;
+  overflow: hidden;
+  padding: 4px 7px 5px;
+  border-bottom: 1px solid rgba(126, 143, 132, 0.35);
+  background: rgba(248, 246, 238, 0.68);
+  box-shadow: 0 1px 3px rgba(70, 81, 77, 0.035);
+  color: rgba(75, 91, 81, 0.9);
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: 12px;
+  letter-spacing: 0.035em;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  animation: feed-echo-lift 8s ease-out forwards;
+}
+
+.school {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: var(--school-gap, 2px);
+  color: rgba(101, 126, 112, var(--school-opacity));
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: var(--school-font-size, 17px);
+  line-height: 1;
+  white-space: nowrap;
+  transform-origin: center;
+  animation:
+    school-swim var(--swim-duration) ease-in-out var(--swim-delay) infinite alternate,
+    school-fade var(--life-remaining) linear forwards;
+  will-change: transform;
+  user-select: none;
+}
+
+.school--shii { color: rgba(126, 137, 128, var(--school-opacity)); }
+.school--paper { color: rgba(137, 126, 112, var(--school-opacity)); }
+
+.school__fish {
+  display: inline-block;
+  animation: fish-wiggle 2.8s ease-in-out var(--fish-delay) infinite alternate;
+  transform: translateY(var(--fish-nudge));
+}
+
+.feed-bag {
+  position: absolute;
+  z-index: 5;
+  right: 34px;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  display: inline-flex;
+  min-width: 91px;
+  min-height: 49px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid #aab0a5;
+  border-radius: 3px;
+  background: rgba(244, 241, 231, 0.96);
+  box-shadow: 0 2px 5px rgba(57, 54, 46, 0.06);
+  color: #56635b;
+  cursor: pointer;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  transition: background-color 140ms ease, transform 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.feed-bag:hover { background: #eeece2; }
+.feed-bag:active { transform: translateY(1px); }
+.feed-bag:focus-visible,
+.send-button:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #84988b;
+  outline-offset: 3px;
+}
+
+.feed-bag__icon {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.15;
+}
+
+.paper-canvas {
+  display: block;
+  width: min(100%, 900px);
+  height: 100%;
+  margin: 0 auto;
+}
+
+.stage.canvas-controls-overlay > .feed-bag {
+  right: max(17px, calc((100% - 900px) / 2 + 34px));
+  bottom: calc(22px + env(safe-area-inset-bottom));
+}
+
+.compose-layer {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(58, 64, 59, 0.15);
+  -webkit-backdrop-filter: blur(1.5px);
+  backdrop-filter: blur(1.5px);
+}
+
+.stage.canvas-controls-overlay > .compose-layer {
+  inset: 0 auto auto 50%;
+  width: min(100%, 900px);
+  height: 100%;
+  transform: translateX(-50%);
+}
+
+.compose-layer__shade {
+  position: absolute;
+  inset: 0;
+}
+
+.compose-card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 510px);
+  padding: 22px 25px 17px;
+  border: 1px solid #c9c8ba;
+  background-color: #f7f5ec;
+  background-image: repeating-linear-gradient(to bottom,
+    transparent 0,
+    transparent 35px,
+    rgba(133, 160, 169, 0.18) 35px,
+    rgba(133, 160, 169, 0.18) 36px,
+    transparent 36px,
+    transparent 40px);
+  box-shadow: 0 8px 26px rgba(53, 54, 47, 0.12);
+}
+
+.compose-card h2 {
+  margin: 0 0 14px;
+  color: #4b5850;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+}
+
+#messageInput {
+  display: block;
+  width: 100%;
+  min-height: 148px;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  line-height: 36px;
+  resize: vertical;
+}
+
+.compose-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 11px;
+  border-top: 1px solid rgba(112, 126, 118, 0.18);
+}
+
+.send-button {
+  min-width: 94px;
+  min-height: 37px;
+  padding: 7px 15px;
+  border: 1px solid #9ca89e;
+  border-radius: 2px;
+  background: var(--button-paper);
+  color: #526157;
+  cursor: pointer;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+
+.send-button:hover { background: #e9e8dd; }
+.send-button:disabled { opacity: 0.45; cursor: default; }
+
+.compose-card__note {
+  margin: 11px 0 0;
+  color: #9ba39a;
+  font-size: 10px;
+  letter-spacing: 0.035em;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.unsupported-screen {
+  display: flex;
+  width: min(100%, 900px);
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 0 auto;
+  padding: 32px;
+  border-inline: 1px solid rgba(112, 126, 118, 0.12);
+  background-color: var(--paper);
+  background-image: repeating-linear-gradient(to bottom,
+    transparent 0,
+    transparent 35px,
+    var(--rule) 35px,
+    var(--rule) 36px,
+    transparent 36px,
+    transparent 40px);
+  text-align: center;
+}
+
+.unsupported-screen h1 {
+  max-width: 30em;
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
+  font-size: clamp(17px, 3vw, 22px);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.8;
+}
+
+.unsupported-screen p:last-child {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+@keyframes school-swim {
+  from { transform: translate3d(0, 0, 0) rotate(-3deg); }
+  to { transform: translate3d(var(--drift-x), var(--drift-y), 0) rotate(3deg); }
+}
+
+@keyframes school-fade {
+  from { opacity: var(--school-opacity); }
+  to { opacity: 0; }
+}
+
+@keyframes feed-echo-lift {
+  0% { opacity: 0; transform: translate3d(0, 7px, 0); }
+  10% { opacity: 0.92; }
+  72% { opacity: 0.84; }
+  100% { opacity: 0; transform: translate3d(0, -15px, 0); }
+}
+
+@keyframes fish-wiggle {
+  from { transform: translateY(var(--fish-nudge)) rotate(-4deg); }
+  to { transform: translateY(calc(var(--fish-nudge) * -1)) rotate(4deg); }
+}
+
+@media (max-width: 600px) {
+  .paper {
+    width: 100%;
+    box-shadow: none;
+    background-image:
+      linear-gradient(to right,
+        transparent 0,
+        transparent 34px,
+        var(--margin-rule) 34px,
+        var(--margin-rule) 35px,
+        transparent 35px),
+      repeating-linear-gradient(to bottom,
+        transparent 0,
+        transparent 35px,
+        var(--rule) 35px,
+        var(--rule) 36px,
+        transparent 36px,
+        transparent 40px);
+  }
+
+  .paper-canvas { width: 100%; }
+  .stage.canvas-controls-overlay > .feed-bag {
+    right: 17px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  .stage.canvas-controls-overlay > .compose-layer { width: 100%; }
+
+  .paper__header { padding: 43px 18px 0 51px; }
+  .paper__title { padding-top: 0; }
+  .paper__title h1 { font-size: 31px; }
+  .feed-bag {
+    right: 17px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    min-width: 85px;
+    min-height: 47px;
+  }
+  .compose-layer { align-items: end; padding: 12px; }
+  .compose-card { padding: 19px 18px 15px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

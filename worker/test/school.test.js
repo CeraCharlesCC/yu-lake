@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSchoolFromFeed } from "../src/index.js";
+
+test("feed text produces only a compact fish-school state", () => {
+  const secret = "これは保存も共有もしない餌の文章";
+  const school = createSchoolFromFeed(secret, 1_000_000);
+
+  assert.deepEqual(Object.keys(school).sort(), [
+    "bornAt", "count", "expiresAt", "id", "size", "species"
+  ]);
+  assert.ok(["yu", "shii", "paper"].includes(school.species));
+  assert.ok(school.count >= 2 && school.count <= 6);
+  assert.ok(school.size >= 0.72 && school.size <= 1.42);
+  assert.equal(school.bornAt, 1_000_000);
+  assert.ok(school.expiresAt > school.bornAt);
+  assert.ok(!JSON.stringify(school).includes(secret));
+});
+
+test("longer feed is bounded and invalid feed is rejected", () => {
+  const school = createSchoolFromFeed("あ".repeat(500), 10_000);
+  assert.ok(school.expiresAt - school.bornAt <= 600_000);
+  assert.throws(() => createSchoolFromFeed(" ", 10_000));
+  assert.throws(() => createSchoolFromFeed("あ".repeat(501), 10_000));
+});

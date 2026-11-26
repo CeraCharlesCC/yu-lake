@@ -1,0 +1,321 @@
+const MAX_ROOM_PEERS = 12;
+const MAX_FRAME_LENGTH = 8 * 1024;
+const MAX_FEED_LENGTH = 500;
+const MAX_FEEDS_PER_MINUTE = 8;
+const MAX_MESSAGES_PER_MINUTE = 60;
+const MIN_FEED_INTERVAL_MS = 900;
+const MAX_SCHOOLS = 48;
+const ROOM_PATTERN = /^[a-zA-Z0-9_-]{1,40}$/;
+const PEER_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "access-control-allow-origin": "*"
+    }
+  });
+}
+
+function isValidPeerId(value) {
+  return typeof value === "string" && PEER_PATTERN.test(value);
+}
+
+function isValidRoom(value) {
+  return typeof value === "string" && ROOM_PATTERN.test(value);
+}
+
+function hashText(value) {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function createSchoolFromFeed(text, now = Date.now()) {
+  const normalized = String(text).normalize("NFC").trim();
+  const length = Array.from(normalized).length;
+  if (length < 1 || length > MAX_FEED_LENGTH) throw new Error("入力は1〜500文字にしてください。");
+
+  const hash = hashText(normalized);
+  const species = ["yu", "shii", "paper"][hash % 3];
+  const count = 2 + ((hash >>> 5) % 5);
+  const size = Number((0.72 + Math.min(0.55, length / 180) + ((hash >>> 11) % 15) / 100).toFixed(2));
+  const lifetime = 180_000 + Math.min(420_000, length * 7_000);
+
+  return {
+    id: crypto.randomUUID(),
+    species,
+    count,
+    size,
+    bornAt: now,
+    expiresAt: now + lifetime
+  };
+}
+
+function normalizeSchool(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.id !== "string" || raw.id.length > 100) return null;
+  if (!["yu", "shii", "paper"].includes(raw.species)) return null;
+  const bornAt = Number(raw.bornAt);
+  const expiresAt = Number(raw.expiresAt);
+  if (!Number.isFinite(bornAt) || !Number.isFinite(expiresAt) || expiresAt <= bornAt) return null;
+  return {
+    id: raw.id,
+    species: raw.species,
+    count: Math.max(1, Math.min(8, Math.floor(Number(raw.count) || 1))),
+    size: Math.max(0.55, Math.min(1.6, Number(raw.size) || 1)),
+    bornAt,
+    expiresAt
+  };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/health") {
+      return jsonResponse({ ok: true, service: "yu-lake", mode: "server-authoritative-aquarium" });
+    }
+
+    const match = url.pathname.match(/^\/ws\/([^/]+)$/);
+    if (!match) return new Response("Not found", { status: 404 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("WebSocket upgrade required", { status: 426 });
+    }
+
+    const roomName = decodeURIComponent(match[1]);
+    if (!isValidRoom(roomName)) return new Response("Invalid room", { status: 400 });
+
+    const allowedOrigins = String(env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+    const requestOrigin = request.headers.get("Origin") || "";
+    if (allowedOrigins.length > 0 && !allowedOrigins.includes(requestOrigin)) {
+      return new Response("Origin not allowed", { status: 403 });
+    }
+
+    const peerId = url.searchParams.get("id");
+    if (!isValidPeerId(peerId)) return new Response("A valid peer id is required", { status: 400 });
+
+    const roomId = env.ROOMS.idFromName(roomName);
+    return env.ROOMS.get(roomId).fetch(request);
+  }
+};
+
+export class Room {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.schools = [];
+    this.stateQueue = Promise.resolve();
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      const stored = await ctx.storage.get("schools");
+      this.schools = Array.isArray(stored) ? stored.map(normalizeSchool).filter(Boolean) : [];
+      await this.pruneExpired(true);
+      await this.scheduleNextAlarm();
+    });
+  }
+
+  async fetch(request) {
+    await this.ready;
+    const peerId = new URL(request.url).searchParams.get("id");
+    if (!isValidPeerId(peerId)) return new Response("A valid peer id is required", { status: 400 });
+
+    const activeSockets = this.openSockets();
+    if (activeSockets.some((socket) => socket.deserializeAttachment()?.peerId === peerId)) {
+      return new Response("This tab is already connected", { status: 409 });
+    }
+    if (activeSockets.length >= MAX_ROOM_PEERS) {
+      return new Response("The room is full. Please try again later.", { status: 503 });
+    }
+
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, ["aquarium"]);
+    server.serializeAttachment({
+      peerId,
+      lastFeedAt: 0,
+      feedWindowStartedAt: Date.now(),
+      feedCount: 0
+    });
+
+    const connections = activeSockets.length + 1;
+    this.send(server, this.stateMessage(connections));
+    this.broadcast({ type: "presence", connections });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  openSockets() {
+    return this.ctx.getWebSockets().filter((socket) => socket.readyState === WebSocket.OPEN);
+  }
+
+  stateMessage(connections = this.openSockets().length) {
+    return {
+      type: "state",
+      serverTime: Date.now(),
+      connections,
+      schools: this.schools
+    };
+  }
+
+  webSocketMessage(socket, message) {
+    const operation = this.stateQueue.then(() => this.handleMessage(socket, message));
+    this.stateQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  async handleMessage(socket, message) {
+    await this.ready;
+    if (typeof message !== "string") return;
+
+    const now = Date.now();
+    const attachment = socket.deserializeAttachment() || {};
+    let messageWindowStartedAt = Number(attachment.messageWindowStartedAt) || now;
+    let messageCount = Number(attachment.messageCount) || 0;
+    if (now - messageWindowStartedAt >= 60_000) {
+      messageWindowStartedAt = now;
+      messageCount = 0;
+    }
+    messageCount += 1;
+    if (messageCount > MAX_MESSAGES_PER_MINUTE) {
+      try { socket.close(1008, "message rate limit"); } catch (_error) { /* Already closed. */ }
+      return;
+    }
+    socket.serializeAttachment({ ...attachment, messageWindowStartedAt, messageCount });
+
+    if (message.length > MAX_FRAME_LENGTH) {
+      try { socket.close(1009, "message too large"); } catch (_error) { /* Already closed. */ }
+      return;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(message);
+    } catch (_error) {
+      this.send(socket, { type: "error", message: "送信内容を読み取れませんでした。" });
+      return;
+    }
+
+    if (!payload || payload.type !== "feed") return;
+    const requestId = typeof payload.requestId === "string" ? payload.requestId.slice(0, 100) : "";
+    const reject = (reason) => this.send(socket, { type: "feed-result", requestId, accepted: false, reason });
+    if (!requestId) return reject("送信番号がありません。");
+    if (typeof payload.text !== "string") return reject("餌の内容を確認してください。");
+
+    const text = payload.text.trim();
+    const length = Array.from(text).length;
+    if (length < 1 || length > MAX_FEED_LENGTH) return reject("入力は1〜500文字にしてください。");
+
+    const lastFeedAt = Number(attachment.lastFeedAt) || 0;
+    let feedWindowStartedAt = Number(attachment.feedWindowStartedAt) || now;
+    let feedCount = Number(attachment.feedCount) || 0;
+    if (now - feedWindowStartedAt >= 60_000) {
+      feedWindowStartedAt = now;
+      feedCount = 0;
+    }
+    const nextAttachment = {
+      peerId: attachment.peerId,
+      lastFeedAt,
+      feedWindowStartedAt,
+      feedCount,
+      messageWindowStartedAt,
+      messageCount
+    };
+    socket.serializeAttachment(nextAttachment);
+    if (now - lastFeedAt < MIN_FEED_INTERVAL_MS) return reject("送信間隔が短すぎます。少し待ってください。");
+    if (feedCount >= MAX_FEEDS_PER_MINUTE) return reject("1分あたりの送信上限に達しました。");
+
+    let school;
+    try {
+      school = createSchoolFromFeed(text, now);
+    } catch (_error) {
+      return reject("送信に失敗しました。");
+    }
+
+    // The raw text is deliberately not attached to a school, logged, or stored.
+    this.schools = this.schools.filter((item) => item.expiresAt > now);
+    this.schools.push(school);
+    this.schools.sort((a, b) => a.bornAt - b.bornAt);
+    if (this.schools.length > MAX_SCHOOLS) this.schools.splice(0, this.schools.length - MAX_SCHOOLS);
+
+    socket.serializeAttachment({
+      ...nextAttachment,
+      lastFeedAt: now,
+      feedCount: feedCount + 1
+    });
+
+    await this.persistSchools();
+    await this.scheduleNextAlarm();
+    this.send(socket, { type: "feed-result", requestId, accepted: true });
+    // Share the submitted text as a transient event; never persist it with the school.
+    this.broadcast({ type: "feed-event", schoolId: school.id, createdAt: now, text });
+    this.broadcastState();
+  }
+
+  async pruneExpired(persist = true) {
+    const now = Date.now();
+    const remaining = this.schools.filter((school) => school.expiresAt > now);
+    const changed = remaining.length !== this.schools.length;
+    this.schools = remaining;
+    if (changed && persist) await this.persistSchools();
+    return changed;
+  }
+
+  async persistSchools() {
+    await this.ctx.storage.put("schools", this.schools);
+  }
+
+  async scheduleNextAlarm() {
+    if (this.schools.length === 0) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const nextExpiry = Math.min(...this.schools.map((school) => school.expiresAt));
+    await this.ctx.storage.setAlarm(Math.max(Date.now() + 100, nextExpiry));
+  }
+
+  alarm() {
+    const operation = this.stateQueue.then(async () => {
+      await this.ready;
+      const changed = await this.pruneExpired(true);
+      await this.scheduleNextAlarm();
+      if (changed) this.broadcastState();
+    });
+    this.stateQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  broadcastState() {
+    this.broadcast(this.stateMessage());
+  }
+
+  broadcastPresence() {
+    this.broadcast({ type: "presence", connections: this.openSockets().length });
+  }
+
+  send(socket, payload) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    try { socket.send(JSON.stringify(payload)); } catch (_error) { /* Socket is closing. */ }
+  }
+
+  broadcast(payload) {
+    const message = JSON.stringify(payload);
+    for (const socket of this.openSockets()) {
+      try { socket.send(message); } catch (_error) { /* Socket is closing. */ }
+    }
+  }
+
+  webSocketClose() {
+    this.broadcastPresence();
+  }
+
+  webSocketError(socket) {
+    try { socket.close(1011, "socket error"); } catch (_error) { /* Already closed. */ }
+    this.broadcastPresence();
+  }
+}

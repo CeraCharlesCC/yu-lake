@@ -1,0 +1,17 @@
+name = "yu-lake-signal"
+main = "src/index.js"
+compatibility_date = "2026-11-26"
+workers_dev = true
+
+# Set this to the origin of the GitHub Pages site after deployment.
+# Example: "https://your-account.github.io"
+[vars]
+ALLOWED_ORIGINS = ""
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

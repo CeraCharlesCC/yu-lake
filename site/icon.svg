@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="5" fill="#f8f6ee" stroke="#aab0a5"/>
+  <path d="M15 20h34M15 31h34M15 42h34M15 53h34" stroke="#a8bac0" stroke-opacity=".55"/>
+  <path d="M20 9v46" stroke="#c18e83" stroke-opacity=".65"/>
+  <text x="36" y="40" text-anchor="middle" font-family="serif" font-size="22" fill="#7d8d84">ゆ</text>
+</svg>
