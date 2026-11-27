@@ -398,7 +398,9 @@ import { FEED_TIMING, FEED_LEAD_MS, WORLD, clamp, hash32, facingPose, schoolPosi
   function handleServerMessage(payload) {
     if (!payload || typeof payload !== "object") return;
 
-    if (payload.type === "state" && Array.isArray(payload.schools)) {
+    const isSnapshot = payload.type === "state" && Array.isArray(payload.schools);
+    const isDelta = payload.type === "state-delta" && Array.isArray(payload.upserted) && Array.isArray(payload.removed);
+    if (isSnapshot || isDelta) {
       if (Number.isFinite(Number(payload.serverTime))) {
         serverClockOffset = Number(payload.serverTime) - performance.now();
         if (!clockSynced) {
@@ -406,8 +408,10 @@ import { FEED_TIMING, FEED_LEAD_MS, WORLD, clamp, hash32, facingPose, schoolPosi
           clockSynced = true;
         }
       }
-      schools.clear();
-      payload.schools.forEach((rawSchool) => {
+      if (isSnapshot) schools.clear();
+      else for (const id of payload.removed) schools.delete(id);
+      const upserted = isSnapshot ? payload.schools : payload.upserted;
+      upserted.forEach((rawSchool) => {
         const school = normalizeSchool(rawSchool);
         if (school && (school.id === FOUNDER_ID || school.expiresAt > serverNow())) schools.set(school.id, school);
       });

@@ -1,10 +1,13 @@
 const MAX_ROOM_PEERS = 12;
 const MAX_FRAME_LENGTH = 8 * 1024;
 const MAX_FEED_LENGTH = 500;
-const MAX_FEEDS_PER_MINUTE = 8;
+const MAX_FEEDS_PER_WINDOW = 8;
+const FEED_WINDOW_MS = 5 * 60_000;
 const MAX_MESSAGES_PER_MINUTE = 60;
 const MIN_FEED_INTERVAL_MS = 900;
-const MAX_SCHOOLS = 48;
+const MAX_SCHOOLS = 24;
+const MIN_SCHOOL_LIFETIME_MS = 30 * 60_000;
+const MAX_SCHOOL_LIFETIME_MS = 48 * 60 * 60_000;
 const FOUNDER_ID = "yu-lake-founder";
 const ROOM_PATTERN = /^[a-zA-Z0-9_-]{1,40}$/;
 const PEER_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
@@ -57,6 +60,21 @@ function keepFounderAndNewestSchools(schools, now = Date.now()) {
   return [founder, ...newestSchools].sort((a, b) => a.bornAt - b.bornAt);
 }
 
+function sameSchool(a, b) {
+  return a && typeof a === "object" && b && Object.keys(a).length === Object.keys(b).length
+    && Object.keys(a).every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
+}
+
+function schoolDelta(previous, current) {
+  const previousById = new Map(previous.filter((school) => typeof school?.id === "string")
+    .map((school) => [school.id, school]));
+  const currentIds = new Set(current.map((school) => school.id));
+  return {
+    upserted: current.filter((school) => !sameSchool(previousById.get(school.id), school)),
+    removed: [...previousById.keys()].filter((id) => !currentIds.has(id))
+  };
+}
+
 export function createSchoolFromFeed(text, now = Date.now()) {
   const normalized = String(text).normalize("NFC").trim();
   const length = Array.from(normalized).length;
@@ -65,7 +83,8 @@ export function createSchoolFromFeed(text, now = Date.now()) {
   const hash = hashText(normalized);
   const count = 2 + ((hash >>> 5) % 5);
   const size = Number((0.72 + Math.min(0.55, length / 180) + ((hash >>> 11) % 15) / 100).toFixed(2));
-  const lifetime = 180_000 + Math.min(420_000, length * 7_000);
+  const lifetime = Math.round(MIN_SCHOOL_LIFETIME_MS
+    + (MAX_SCHOOL_LIFETIME_MS - MIN_SCHOOL_LIFETIME_MS) * (length - 1) / (MAX_FEED_LENGTH - 1));
 
   return {
     id: crypto.randomUUID(),
@@ -140,11 +159,17 @@ export class Room {
     this.stateQueue = Promise.resolve();
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const stored = await ctx.storage.get("schools");
-      this.schools = Array.isArray(stored) ? stored.map(normalizeSchool).filter(Boolean) : [];
-      this.schools = keepFounderAndNewestSchools(this.schools);
-      await this.pruneExpired(false);
-      await this.persistSchools();
+      const previous = Array.isArray(stored) ? stored : [];
+      this.schools = previous.map(normalizeSchool).filter(Boolean);
+      this.pruneExpired();
+      // Hibernation preserves storage and sockets. Only write actual changes
+      // (including the first founder, expired schools, or normalized data).
+      if (previous.length !== this.schools.length
+        || previous.some((school, index) => !sameSchool(school, this.schools[index]))) {
+        await this.persistSchools();
+      }
       await this.scheduleNextAlarm();
+      this.broadcastSchoolDelta(previous);
     });
   }
 
@@ -240,7 +265,7 @@ export class Room {
     const lastFeedAt = Number(attachment.lastFeedAt) || 0;
     let feedWindowStartedAt = Number(attachment.feedWindowStartedAt) || now;
     let feedCount = Number(attachment.feedCount) || 0;
-    if (now - feedWindowStartedAt >= 60_000) {
+    if (now - feedWindowStartedAt >= FEED_WINDOW_MS) {
       feedWindowStartedAt = now;
       feedCount = 0;
     }
@@ -254,7 +279,7 @@ export class Room {
     };
     socket.serializeAttachment(nextAttachment);
     if (now - lastFeedAt < MIN_FEED_INTERVAL_MS) return reject("送信間隔が短すぎます。少し待ってください。");
-    if (feedCount >= MAX_FEEDS_PER_MINUTE) return reject("1分あたりの送信上限に達しました。");
+    if (feedCount >= MAX_FEEDS_PER_WINDOW) return reject("5分あたりの送信上限に達しました。");
 
     let school;
     try {
@@ -264,6 +289,7 @@ export class Room {
     }
 
     // The raw text is deliberately not attached to a school, logged, or stored.
+    const previous = this.schools;
     this.schools = this.schools.filter((item) => item.id === FOUNDER_ID || item.expiresAt > now);
     // Existing descendants may eat too, as long as they will survive the
     // short feeding animation. The permanent founder is the last resort.
@@ -284,17 +310,16 @@ export class Room {
     this.send(socket, { type: "feed-result", requestId, accepted: true });
     // Share the submitted text as a transient event; never persist it with the school.
     this.broadcast({ type: "feed-event", schoolId: school.id, parentId, createdAt: now, startAt: Date.now() + 500, text });
-    this.broadcastState();
+    this.broadcastSchoolDelta(previous);
   }
 
-  async pruneExpired(persist = true) {
+  pruneExpired() {
     const now = Date.now();
     const remaining = this.schools.filter((school) => school.id === FOUNDER_ID || school.expiresAt > now);
     const nextSchools = keepFounderAndNewestSchools(remaining, now);
     const changed = nextSchools.length !== this.schools.length
       || nextSchools.some((school, index) => school.id !== this.schools[index]?.id);
     this.schools = nextSchools;
-    if (changed && persist) await this.persistSchools();
     return changed;
   }
 
@@ -304,27 +329,33 @@ export class Room {
 
   async scheduleNextAlarm() {
     const expiringSchools = this.schools.filter((school) => school.id !== FOUNDER_ID);
+    const scheduled = await this.ctx.storage.getAlarm();
     if (expiringSchools.length === 0) {
-      await this.ctx.storage.deleteAlarm();
+      if (scheduled !== null) await this.ctx.storage.deleteAlarm();
       return;
     }
     const nextExpiry = Math.min(...expiringSchools.map((school) => school.expiresAt));
-    await this.ctx.storage.setAlarm(Math.max(Date.now() + 100, nextExpiry));
+    if (scheduled !== nextExpiry) await this.ctx.storage.setAlarm(nextExpiry);
   }
 
   alarm() {
     const operation = this.stateQueue.then(async () => {
       await this.ready;
-      const changed = await this.pruneExpired(true);
+      const previous = this.schools;
+      if (this.pruneExpired()) await this.persistSchools();
       await this.scheduleNextAlarm();
-      if (changed) this.broadcastState();
+      this.broadcastSchoolDelta(previous);
     });
     this.stateQueue = operation.catch(() => {});
     return operation;
   }
 
-  broadcastState() {
-    this.broadcast(this.stateMessage());
+  broadcastSchoolDelta(previous) {
+    const { upserted, removed } = schoolDelta(previous, this.schools);
+    if (upserted.length || removed.length) {
+      this.broadcast({ type: "state-delta", serverTime: Date.now(),
+        connections: this.openSockets().length, upserted, removed });
+    }
   }
 
   broadcastPresence() {

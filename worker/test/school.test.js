@@ -20,7 +20,11 @@ test("feed text produces only a compact fish-school state", () => {
 
 test("longer feed is bounded and invalid feed is rejected", () => {
   const school = createSchoolFromFeed("あ".repeat(500), 10_000);
-  assert.ok(school.expiresAt - school.bornAt <= 600_000);
+  assert.equal(school.expiresAt - school.bornAt, 48 * 60 * 60_000);
+  const short = createSchoolFromFeed("あ", 10_000);
+  const medium = createSchoolFromFeed("あ".repeat(250), 10_000);
+  assert.equal(short.expiresAt - short.bornAt, 30 * 60_000);
+  assert.ok(short.expiresAt < medium.expiresAt && medium.expiresAt < school.expiresAt);
   assert.throws(() => createSchoolFromFeed(" ", 10_000));
   assert.throws(() => createSchoolFromFeed("あ".repeat(501), 10_000));
 });
