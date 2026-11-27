@@ -139,7 +139,7 @@ html, body {
   white-space: pre-wrap;
   transform: translateX(-50%);
   transform-origin: 50% 100%;
-  animation: feed-settle 420ms ease-out both;
+  animation: feed-settle 620ms ease-out both;
 }
 
 .feed-echo__ripple {
@@ -166,15 +166,17 @@ html, body {
 
 .feed-echo__ripple::after { animation-delay: -1s; }
 .feed-echo--noticed .feed-echo__ripple::before,
-.feed-echo--noticed .feed-echo__ripple::after { animation-duration: 1.2s; }
+.feed-echo--noticed .feed-echo__ripple::after { animation-duration: 1.8s; }
 
-.feed-echo--eaten .feed-echo__text { animation: feed-consume 680ms cubic-bezier(0.55, 0, 0.75, 0.4) both; }
-.feed-echo--eaten .feed-echo__ripple { animation: feed-splash 780ms ease-out both; }
+.feed-echo--eaten .feed-echo__text { animation: feed-consume var(--consume-duration, 2400ms) ease-in-out both; }
+.feed-echo--eaten .feed-echo__ripple { animation: feed-splash var(--consume-duration, 2400ms) ease-out both; }
 .feed-echo--eaten .feed-echo__ripple::before,
 .feed-echo--eaten .feed-echo__ripple::after { animation: none; }
 
 .school {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1em;
   height: 1em;
   color: hsl(var(--school-hue, 164) 25% 38%);
@@ -182,8 +184,8 @@ html, body {
   font-size: var(--school-font-size, 24px);
   line-height: 1;
   white-space: nowrap;
-  transform: translate(-50%, -50%) rotate(var(--school-tilt, 0deg));
-  transition: transform 400ms ease, color 250ms ease;
+  transform: translate3d(var(--school-x, 0px), var(--school-y, 0px), 0) translate(-50%, -50%) rotate(var(--school-tilt, 0deg));
+  transition: color 250ms ease;
   user-select: none;
 }
 
@@ -194,7 +196,9 @@ html, body {
 }
 
 .school--seeking,
-.school--feeding { z-index: 3; }
+.school--inspecting,
+.school--feeding,
+.school--resting { z-index: 3; }
 
 .school--seeking { color: hsl(var(--school-hue, 164) 33% 31%); }
 .school--founder.school--seeking { color: #95703b; }
@@ -219,17 +223,19 @@ html, body {
   left: 50%;
   display: block;
   transform: translate(-50%, -50%) translate(var(--fish-x), var(--fish-y)) scale(var(--fish-scale));
-  animation: fish-wiggle 2.7s ease-in-out var(--fish-delay) infinite alternate;
+  animation: fish-wiggle 3.4s ease-in-out var(--fish-delay) infinite alternate;
 }
 
 .school__fish--newborn {
   animation:
-    fish-wiggle 2.7s ease-in-out var(--fish-delay) infinite alternate,
+    fish-wiggle 3.4s ease-in-out var(--fish-delay) infinite alternate,
     fish-unfold 900ms cubic-bezier(0.14, 0.75, 0.25, 1) var(--arrival-delay) both;
 }
 
-.school--seeking .school__fish { animation-duration: 650ms; }
-.school--feeding .school__fish { animation: fish-nibble 240ms ease-in-out 3 alternate; }
+.school--seeking .school__fish { animation-duration: 1.15s; }
+.school--inspecting .school__fish { animation: fish-inspect var(--inspect-duration, 480ms) ease-in-out both; }
+.school--feeding .school__fish { animation: fish-nibble var(--bite-duration, 800ms) ease-in-out var(--bite-count, 3); }
+.school--resting .school__fish { animation: fish-rest var(--rest-duration, 460ms) ease-out both; }
 
 .feed-bag {
   position: absolute;
@@ -460,14 +466,16 @@ textarea:focus-visible {
 }
 
 @keyframes feed-consume {
-  0% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  45% { opacity: 0.8; transform: translate(-50%, 4px) scale(0.64, 0.55); }
-  100% { opacity: 0; transform: translate(-50%, 12px) scale(0.06); }
+  0%, 8% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  23%, 38% { opacity: 0.93; transform: translate(-50%, 3px) scale(0.78, 0.82); }
+  55%, 71% { opacity: 0.72; transform: translate(-50%, 7px) scale(0.48, 0.52); }
+  88% { opacity: 0.35; transform: translate(-50%, 10px) scale(0.2); }
+  100% { opacity: 0; transform: translate(-50%, 12px) scale(0.04); }
 }
 
 @keyframes feed-splash {
-  from { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
-  to { opacity: 0; transform: translate(-50%, -50%) scale(8); }
+  0%, 33%, 66% { opacity: 0.6; transform: translate(-50%, -50%) scale(1); }
+  30%, 63%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(6); }
 }
 
 @keyframes swim-wake {
@@ -476,8 +484,8 @@ textarea:focus-visible {
 }
 
 @keyframes fish-wiggle {
-  from { rotate: -6deg; }
-  to { rotate: 6deg; }
+  from { rotate: -7deg; translate: 0 -0.09em; }
+  to { rotate: 7deg; translate: 0 0.09em; }
 }
 
 @keyframes fish-unfold {
@@ -486,19 +494,25 @@ textarea:focus-visible {
   to { opacity: 1; transform: translate(-50%, -50%) translate(var(--fish-x), var(--fish-y)) scale(var(--fish-scale)); }
 }
 
-@keyframes fish-nibble {
-  from { rotate: -8deg; scale: 0.94; }
-  to { rotate: 7deg; scale: 1.12; }
+@keyframes fish-inspect {
+  0%, 100% { rotate: 0deg; }
+  50% { rotate: -9deg; scale: 1.06; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .school, .school--seeking::before, .school__fish, .feed-echo__text, .feed-echo__ripple,
-  .feed-echo__ripple::before, .feed-echo__ripple::after {
-    animation: none !important;
-    transition: none !important;
-  }
-  .feed-echo--eaten .feed-echo__text, .feed-echo--eaten .feed-echo__ripple { opacity: 0; }
+@keyframes fish-nibble {
+  0%, 100% { rotate: 0deg; scale: 1; translate: 0 0; }
+  28% { rotate: -8deg; scale: 0.92; translate: 0 0.05em; }
+  55% { rotate: 8deg; scale: 1.12; translate: 0 -0.15em; }
+  78% { rotate: 3deg; scale: 1.04; translate: 0 -0.04em; }
 }
+
+@keyframes fish-rest {
+  from { scale: 1.07; }
+  to { scale: 1; }
+}
+
+/* Swimming and feeding are the aquarium itself, not decorative transitions.
+   Keep them running even when the OS requests reduced motion. */
 
 @keyframes compose-shade-in {
   from { opacity: 0; }

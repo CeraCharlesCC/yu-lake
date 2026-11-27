@@ -140,7 +140,7 @@ test("living descendants eat subsequent feed; expired fish never do", async () =
   const now = Date.now();
   const initialSchools = [
     { id: "living", species: "shii", count: 3, size: 1, bornAt: now - 10000, expiresAt: now + 60000 },
-    { id: "dying", species: "paper", count: 2, size: 1, bornAt: now - 1000, expiresAt: now + 1000 },
+    { id: "dying", species: "paper", count: 2, size: 1, bornAt: now - 1000, expiresAt: now + 9000 },
     { id: "dead", species: "yu", count: 2, size: 1, bornAt: now - 1000, expiresAt: now - 1 }
   ];
   const socket = createSocket();

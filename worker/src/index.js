@@ -267,7 +267,7 @@ export class Room {
     this.schools = this.schools.filter((item) => item.id === FOUNDER_ID || item.expiresAt > now);
     // Existing descendants may eat too, as long as they will survive the
     // short feeding animation. The permanent founder is the last resort.
-    const parent = this.schools.filter((item) => item.id !== FOUNDER_ID && item.expiresAt > now + 5000)
+    const parent = this.schools.filter((item) => item.id !== FOUNDER_ID && item.expiresAt > now + 12_000)
       .sort((a, b) => b.bornAt - a.bornAt)[0];
     const parentId = parent?.id || FOUNDER_ID;
     this.schools.push(school);

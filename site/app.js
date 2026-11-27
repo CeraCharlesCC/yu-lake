@@ -1,3 +1,5 @@
+import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePath } from "./motion.js";
+
 (() => {
   "use strict";
 
@@ -32,11 +34,10 @@
   let canvasContext = null;
   let pixelRatio = 1;
   let animationFrame = null;
-  let lastFrame = 0;
+  let viewport = { width: 1, height: 1 };
+  let drawPaper = null;
   let expiryTimer = null;
   const MAX_FEED_ECHOES = 10;
-  const FEED_TIMEOUT = 20_000;
-  const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   function createId() {
     if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
@@ -76,9 +77,8 @@
     stage.classList.add("canvas-controls-overlay");
     stage.append(feedBag, composeLayer);
 
-    function drawPaper() {
+    drawPaper = () => {
       try {
-        const rect = canvas.getBoundingClientRect();
         context.setTransform(1, 0, 0, 1, 0, 0);
         context.clearRect(0, 0, canvas.width, canvas.height);
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
@@ -86,17 +86,18 @@
       } catch (_error) {
         // A drawable snapshot may not be ready until the next paint event.
       }
-    }
+    };
 
     function resizeCanvas() {
       const rect = canvas.getBoundingClientRect();
+      viewport = { width: Math.max(1, aquarium.clientWidth), height: Math.max(1, aquarium.clientHeight) };
       pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.max(1, Math.round(rect.width * pixelRatio));
       const height = Math.max(1, Math.round(rect.height * pixelRatio));
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
-      if (typeof canvas.requestPaint === "function") canvas.requestPaint();
-      else window.requestAnimationFrame(drawPaper);
+      for (const record of schoolElements.values()) placeSchool(record);
+      requestCanvasPaint();
     }
 
     canvas.addEventListener("paint", drawPaper);
@@ -104,13 +105,14 @@
     if (typeof ResizeObserver === "function") new ResizeObserver(resizeCanvas).observe(stage);
 
     document.documentElement.dataset.renderer = "html-in-canvas";
-    window.requestAnimationFrame(resizeCanvas);
+    resizeCanvas();
     return true;
   }
 
   function requestCanvasPaint() {
     if (!canvas || !canvasContext) return;
     if (typeof canvas.requestPaint === "function") canvas.requestPaint();
+    else drawPaper?.();
   }
 
   function hash32(value) {
@@ -122,7 +124,6 @@
     return hash >>> 0;
   }
 
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const serverNow = () => Date.now() + serverClockOffset;
 
   function normalizeSchool(raw) {
@@ -145,7 +146,7 @@
   }
 
   function lakeBounds() {
-    return { width: Math.max(1, aquarium.clientWidth), height: Math.max(1, aquarium.clientHeight) };
+    return viewport;
   }
 
   function boundedPoint(x, y, margin = 56) {
@@ -171,7 +172,7 @@
     fish.style.setProperty("--fish-scale", variation);
     fish.style.setProperty("--fish-delay", (-index * 0.43 - (record.seed % 10) / 10) + "s");
     fish.style.setProperty("--arrival-delay", newborn ? index * 135 + "ms" : "0ms");
-    if (newborn && !motionPreference.matches) {
+    if (newborn) {
       fish.classList.add("school__fish--newborn");
       fish.addEventListener("animationend", (event) => {
         if (event.animationName === "fish-unfold") fish.classList.remove("school__fish--newborn");
@@ -190,7 +191,8 @@
     element.style.setProperty("--school-hue", 154 + seed % 38);
     const point = origin || boundedPoint(0.13 + (seed % 7400) / 10000, 0.12 + ((seed >>> 8) % 7000) / 10000);
     const record = { element, seed, ...point, motion: null, busy: null, nextSwimAt: 0,
-      readyAt: origin && !motionPreference.matches ? performance.now() + 2000 : 0 };
+      heading: null, speed: school.permanent ? 32 : 25 + seed % 12,
+      readyAt: origin ? performance.now() + 2600 : 0 };
     for (let index = 0; index < school.count; index += 1) appendSchoolFish(record, Boolean(origin));
     schoolElements.set(school.id, record);
     aquarium.append(element);
@@ -201,54 +203,54 @@
       const angle = (seed % 628) / 100;
       const { width, height } = lakeBounds();
       const target = boundedPoint(origin.x + Math.cos(angle) * 95 / width, origin.y + Math.sin(angle) * 70 / height);
-      beginSwim(record, target, now + 240, motionPreference.matches ? 1 : 1900, 0.12);
+      beginSwim(record, target, now + 240, 2400, 0.12);
     }
     return record;
   }
 
   function placeSchool(record) {
-    record.element.style.left = (record.x * 100).toFixed(3) + "%";
-    record.element.style.top = (record.y * 100).toFixed(3) + "%";
+    const { width, height } = lakeBounds();
+    // Pixel translations avoid a left/top layout change on every display frame.
+    record.element.style.setProperty("--school-x", (record.x * width).toFixed(2) + "px");
+    record.element.style.setProperty("--school-y", (record.y * height).toFixed(2) + "px");
   }
 
   function beginSwim(record, target, now, duration, bend = 0.22) {
-    const { width, height } = lakeBounds();
-    const dx = (target.x - record.x) * width;
-    const dy = (target.y - record.y) * height;
-    const sign = record.seed & 1 ? 1 : -1;
-    record.motion = {
-      fromX: record.x, fromY: record.y, toX: target.x, toY: target.y,
-      curveX: -dy / width * bend * sign, curveY: dx / height * bend * sign,
-      start: now, duration
-    };
-    record.element.style.setProperty("--school-tilt", clamp(dy * 0.035, -13, 13) * (dx < 0 ? -1 : 1) + "deg");
-    record.element.style.setProperty("--wake-angle", Math.atan2(dy, dx) + "rad");
+    record.motion = curvedPath(record, target, lakeBounds(), now, duration, bend, record.seed & 1 ? 1 : -1);
   }
 
   function advanceSwim(record, now) {
+    if (!record.motion) return;
     const motion = record.motion;
-    if (!motion) return;
-    const t = clamp((now - motion.start) / motion.duration, 0, 1);
-    const eased = t * t * (3 - 2 * t);
-    const arc = Math.sin(eased * Math.PI);
-    record.x = clamp(motion.fromX + (motion.toX - motion.fromX) * eased + motion.curveX * arc, 0.035, 0.965);
-    record.y = clamp(motion.fromY + (motion.toY - motion.fromY) * eased + motion.curveY * arc, 0.035, 0.965);
+    const point = samplePath(motion, now, lakeBounds());
+    record.x = clamp(point.x, 0.035, 0.965);
+    record.y = clamp(point.y, 0.035, 0.965);
+    record.heading = point.heading;
     placeSchool(record);
-    if (t === 1) {
+    record.element.style.setProperty("--school-tilt", (Math.sin(point.heading) * 10).toFixed(2) + "deg");
+    record.element.style.setProperty("--wake-angle", point.heading + "rad");
+    if (point.done) {
       record.motion = null;
-      record.nextSwimAt = now + 250 + record.seed % 900;
-      record.element.style.setProperty("--school-tilt", "0deg");
+      record.nextSwimAt = motion.start + motion.duration;
     }
   }
 
   function wander(record, now) {
-    if (record.busy || record.motion || now < record.nextSwimAt || motionPreference.matches) return;
+    if (record.busy || record.motion || now < record.nextSwimAt) return;
     const { width, height } = lakeBounds();
-    const angle = Math.random() * Math.PI * 2;
-    const distance = 65 + Math.random() * 90;
-    const target = boundedPoint(record.x + Math.cos(angle) * distance / width,
-      record.y + Math.sin(angle) * distance / height);
-    beginSwim(record, target, now, 4800 + Math.random() * 5400);
+    if (width < 2 || height < 2) return;
+    const distance = point => Math.hypot((point.x - record.x) * width, (point.y - record.y) * height);
+    // Pick from the entire pond, not a tiny radius around the last position.
+    // Choose a distant but not necessarily opposite waypoint.
+    const candidates = Array.from({ length: 5 }, () => boundedPoint(Math.random(), Math.random()));
+    const target = candidates.sort((a, b) => distance(b) - distance(a))[1];
+    const heading = record.heading ?? Math.atan2((target.y - record.y) * height, (target.x - record.x) * width);
+    const endHeading = Math.atan2((0.5 - target.y) * height, (0.5 - target.x) * width) + (Math.random() - 0.5) * 0.8;
+    // Carry the exact end timestamp into the following leg on normal frames.
+    // After a long suspended tab, resume locally rather than fast-forwarding.
+    const start = record.nextSwimAt && now - record.nextSwimAt < 100 ? record.nextSwimAt : now;
+    record.motion = cruisePath(record, target, lakeBounds(), start, record.speed, heading, endHeading, (x, y) => boundedPoint(x, y, 24));
+    advanceSwim(record, now);
   }
 
   function scheduleExpiry() {
@@ -266,7 +268,7 @@
       parent.busy = null;
       parent.motion = null;
       parent.nextSwimAt = performance.now() + 300;
-      parent.element.classList.remove("school--seeking", "school--feeding");
+      parent.element.classList.remove("school--seeking", "school--inspecting", "school--feeding", "school--resting");
       parent.element.style.setProperty("--school-tilt", "0deg");
     }
   }
@@ -312,7 +314,7 @@
     const eligible = ([id, record]) => {
       const school = schools.get(id);
       return school && !record.busy && performance.now() >= record.readyAt
-        && (school.permanent || school.expiresAt > serverNow() + 5000);
+        && (school.permanent || school.expiresAt > serverNow() + FEED_TIMING.parentReserve);
     };
     const candidates = Array.from(schoolElements).filter(eligible);
     const preferred = candidates.find(([id]) => id === event.preferredParentId);
@@ -327,17 +329,17 @@
 
   function advanceFeeds(now) {
     for (const event of feedEvents.values()) {
-      if (now - event.receivedAt > FEED_TIMEOUT) {
-        finishFeed(event);
-        continue;
-      }
       if (!schools.has(event.schoolId)) {
-        if (event.phase !== "waiting") finishFeed(event);
+        if (event.phase !== "waiting" || now - event.receivedAt > FEED_TIMING.waitingTimeout) finishFeed(event);
         continue;
       }
       if (event.phase === "waiting") {
-        // Wait for the authoritative state before starting this local story.
-        if (now - event.receivedAt < (motionPreference.matches ? 80 : 330)) continue;
+        if (now - event.receivedAt > FEED_TIMING.waitingTimeout) {
+          finishFeed(event);
+          continue;
+        }
+        // Let the text land and its ripples spread before a fish reacts.
+        if (now - event.receivedAt < FEED_TIMING.notice) continue;
         const selected = chooseParent(event);
         if (!selected) continue;
         const [id, parent] = selected;
@@ -346,35 +348,54 @@
         parent.element.classList.add("school--seeking");
         const { width, height } = lakeBounds();
         const distance = Math.hypot((event.x - parent.x) * width, (event.y - parent.y) * height);
-        const duration = motionPreference.matches ? 100 : clamp(650 + distance * 2.1, 950, 2450);
-        beginSwim(parent, event, now, duration, 0.18);
+        beginSwim(parent, event, now, approachDuration(distance), 0.18);
         event.phase = "approach";
         event.element.classList.add("feed-echo--noticed");
-      } else {
-        const parent = schoolElements.get(event.parentId);
-        if (!parent) {
-          event.phase = "waiting";
-          event.parentId = null;
-          event.element.classList.remove("feed-echo--noticed", "feed-echo--eaten");
+        continue;
+      }
+      const parent = schoolElements.get(event.parentId);
+      if (!parent) {
+        if (event.phase === "eating" || event.phase === "rest") {
+          finishFeed(event, { x: event.x, y: event.y });
           continue;
         }
-        if (event.phase === "approach" && !parent.motion) {
-          parent.element.classList.remove("school--seeking");
-          parent.element.classList.add("school--feeding");
-          event.element.classList.add("feed-echo--eaten");
-          event.phase = "eating";
-          event.eatenAt = now;
-        } else if (event.phase === "eating" && now - event.eatenAt >= (motionPreference.matches ? 200 : 780)) {
-          finishFeed(event, { x: parent.x, y: parent.y });
-        }
+        event.phase = "waiting";
+        event.parentId = null;
+        event.element.classList.remove("feed-echo--noticed", "feed-echo--eaten");
+        continue;
+      }
+      if (event.phase === "approach" && !parent.motion) {
+        parent.element.classList.remove("school--seeking");
+        parent.element.style.setProperty("--inspect-duration", FEED_TIMING.inspect + "ms");
+        parent.element.classList.add("school--inspecting");
+        event.phase = "inspect";
+        event.phaseAt = now;
+      } else if (event.phase === "inspect" && now - event.phaseAt >= FEED_TIMING.inspect) {
+        parent.element.classList.remove("school--inspecting");
+        parent.element.classList.add("school--feeding");
+        parent.element.style.setProperty("--bite-duration", FEED_TIMING.bite + "ms");
+        parent.element.style.setProperty("--bite-count", FEED_TIMING.bites);
+        event.element.style.setProperty("--consume-duration", FEED_TIMING.bite * FEED_TIMING.bites + "ms");
+        event.element.classList.add("feed-echo--eaten");
+        event.phase = "eating";
+        event.phaseAt = now;
+      } else if (event.phase === "eating" && now - event.phaseAt >= FEED_TIMING.bite * FEED_TIMING.bites) {
+        parent.element.classList.remove("school--feeding");
+        parent.element.style.setProperty("--rest-duration", FEED_TIMING.rest + "ms");
+        parent.element.classList.add("school--resting");
+        event.element.remove();
+        event.phase = "rest";
+        event.phaseAt = now;
+      } else if (event.phase === "rest" && now - event.phaseAt >= FEED_TIMING.rest) {
+        finishFeed(event, { x: parent.x, y: parent.y });
       }
     }
   }
 
   function animate(now) {
     animationFrame = window.requestAnimationFrame(animate);
-    if (now - lastFrame < 32) return;
-    lastFrame = now;
+    // requestAnimationFrame is driven by the display. Sample the absolute
+    // timestamp on every frame; never tie motion speed to frame count.
     const time = serverNow();
     for (const [id, record] of schoolElements) {
       const school = schools.get(id);
@@ -383,8 +404,8 @@
       wander(record, now);
       if (!school.permanent) {
         const remaining = clamp((school.expiresAt - time) / (school.expiresAt - school.bornAt), 0, 1);
-        // A living fish stays legible; only its final stretch dissolves into the paper.
-        record.element.style.opacity = Math.min(0.88, remaining * 4.4).toFixed(3);
+        const opacity = Math.min(0.88, remaining * 4.4).toFixed(3);
+        if (record.element.style.opacity !== opacity) record.element.style.opacity = opacity;
       }
     }
     advanceFeeds(now);
