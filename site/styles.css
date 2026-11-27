@@ -184,7 +184,7 @@ html, body {
   font-size: var(--school-font-size, 24px);
   line-height: 1;
   white-space: nowrap;
-  transform: translate3d(var(--school-x, 0px), var(--school-y, 0px), 0) translate(-50%, -50%) rotate(var(--school-tilt, 0deg));
+  transform: translate3d(var(--school-x, 0px), var(--school-y, 0px), 0) translate(-50%, -50%);
   transition: color 250ms ease;
   user-select: none;
 }
@@ -223,19 +223,28 @@ html, body {
   left: 50%;
   display: block;
   transform: translate(-50%, -50%) translate(var(--fish-x), var(--fish-y)) scale(var(--fish-scale));
+}
+
+/* Each glyph turns in place, without rotating the entire shoal formation.
+   A leftward heading mirrors the glyph in its local frame. */
+.school__direction {
+  display: block;
+  transform: rotate(var(--fish-heading, 0rad)) scaleY(var(--fish-flank, 1));
+}
+
+.school__glyph {
+  display: block;
   animation: fish-wiggle 3.4s ease-in-out var(--fish-delay) infinite alternate;
 }
 
 .school__fish--newborn {
-  animation:
-    fish-wiggle 3.4s ease-in-out var(--fish-delay) infinite alternate,
-    fish-unfold 900ms cubic-bezier(0.14, 0.75, 0.25, 1) var(--arrival-delay) both;
+  animation: fish-unfold 900ms cubic-bezier(0.14, 0.75, 0.25, 1) var(--arrival-delay) both;
 }
 
-.school--seeking .school__fish { animation-duration: 1.15s; }
-.school--inspecting .school__fish { animation: fish-inspect var(--inspect-duration, 480ms) ease-in-out both; }
-.school--feeding .school__fish { animation: fish-nibble var(--bite-duration, 800ms) ease-in-out var(--bite-count, 3); }
-.school--resting .school__fish { animation: fish-rest var(--rest-duration, 460ms) ease-out both; }
+.school--seeking .school__glyph { animation-duration: 1.15s; }
+.school--inspecting .school__glyph { animation: fish-inspect var(--inspect-duration, 480ms) ease-in-out both; }
+.school--feeding .school__glyph { animation: fish-nibble var(--bite-duration, 800ms) ease-in-out var(--bite-count, 3); }
+.school--resting .school__glyph { animation: fish-rest var(--rest-duration, 460ms) ease-out both; }
 
 .feed-bag {
   position: absolute;
@@ -501,9 +510,9 @@ textarea:focus-visible {
 
 @keyframes fish-nibble {
   0%, 100% { rotate: 0deg; scale: 1; translate: 0 0; }
-  28% { rotate: -8deg; scale: 0.92; translate: 0 0.05em; }
-  55% { rotate: 8deg; scale: 1.12; translate: 0 -0.15em; }
-  78% { rotate: 3deg; scale: 1.04; translate: 0 -0.04em; }
+  28% { rotate: -8deg; scale: 0.92; translate: -0.05em 0; }
+  55% { rotate: 8deg; scale: 1.12; translate: 0.15em 0; }
+  78% { rotate: 3deg; scale: 1.04; translate: 0.04em 0; }
 }
 
 @keyframes fish-rest {

@@ -111,3 +111,19 @@ export function samplePath(path, now, bounds) {
   }
   return { ...pointOnPath(path, parameter, bounds), done: t === 1 };
 }
+
+// The round head of the normal glyph faces right. Turning left uses a
+// mirror image rather than an upside-down glyph. Keep the previous flank
+// near vertical to avoid flickering between mirrored poses on small turns.
+export function facingPose(previous, heading, elapsedMs) {
+  const angle = previous
+    ? previous.angle + Math.atan2(Math.sin(heading - previous.angle),
+      Math.cos(heading - previous.angle)) * (1 - Math.exp(-Math.max(0, elapsedMs) / 95))
+    : heading;
+  const horizontal = Math.cos(angle);
+  const side = horizontal < -0.20 ? -1 : horizontal > 0.20 ? 1 : previous?.side ?? 1;
+  const flank = previous
+    ? side + (previous.flank - side) * Math.exp(-Math.max(0, elapsedMs) / 65)
+    : side;
+  return { angle, side, flank };
+}

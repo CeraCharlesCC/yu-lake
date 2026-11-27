@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FEED_TIMING, approachDuration, curvedPath, cruisePath, samplePath } from "../site/motion.js";
+import { FEED_TIMING, approachDuration, curvedPath, cruisePath, samplePath, facingPose } from "../site/motion.js";
 
 const bounds = { width: 900, height: 700 };
 const from = { x: 0.18, y: 0.24 };
@@ -51,4 +51,30 @@ test("cruise legs cover the pond continuously and connect without a position jum
   assert.equal(nextStart.y, end.y);
   assert.ok(Math.abs(nextStart.heading - end.heading) < 1e-9);
   assert.ok(!nextStart.done);
+});
+
+test("glyph faces right, mirrors left, and rotates head-down or head-up", () => {
+  const right = facingPose(null, 0, 0);
+  const left = facingPose(null, Math.PI, 0);
+  const down = facingPose(null, Math.PI / 2, 0);
+  const up = facingPose(null, -Math.PI / 2, 0);
+  assert.deepEqual(right, { angle: 0, side: 1, flank: 1 });
+  assert.deepEqual(left, { angle: Math.PI, side: -1, flank: -1 });
+  assert.equal(down.flank, 1);
+  assert.equal(up.flank, 1);
+  assert.equal(down.angle, Math.PI / 2);
+  assert.equal(up.angle, -Math.PI / 2);
+  assert.equal(facingPose(left, Math.PI / 2, 2000).side, -1);
+});
+
+test("turning takes the shortest angle and settles consistently across refresh rates", () => {
+  const initial = facingPose(null, Math.PI - 0.1, 0);
+  const across = facingPose(initial, -Math.PI + 0.1, 100);
+  assert.ok(across.angle > Math.PI && across.angle < Math.PI + 0.1);
+  for (const hz of [60, 144, 240]) {
+    let pose = facingPose(null, 0, 0);
+    for (let i = 0; i < hz; i++) pose = facingPose(pose, Math.PI, 1000 / hz);
+    assert.ok(Math.abs(pose.angle - Math.PI) < 0.001);
+    assert.ok(Math.abs(pose.flank + 1) < 0.001);
+  }
 });

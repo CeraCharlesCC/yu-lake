@@ -1,4 +1,4 @@
-import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePath } from "./motion.js";
+import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePath, facingPose } from "./motion.js";
 
 (() => {
   "use strict";
@@ -161,7 +161,13 @@ import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePat
     const index = record.element.childElementCount;
     const fish = document.createElement("span");
     fish.className = "school__fish";
-    fish.textContent = "ゆ";
+    const direction = document.createElement("span");
+    direction.className = "school__direction";
+    const glyph = document.createElement("span");
+    glyph.className = "school__glyph";
+    glyph.textContent = "ゆ";
+    direction.append(glyph);
+    fish.append(direction);
     // A compact, irregular shoal rather than a horizontal string of text.
     const positions = [[0, 0], [-0.87, -0.48], [-0.72, 0.66], [0.85, -0.54],
       [0.94, 0.57], [-1.65, 0.12], [1.65, 0.05], [0.1, 1.08]];
@@ -191,7 +197,7 @@ import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePat
     element.style.setProperty("--school-hue", 154 + seed % 38);
     const point = origin || boundedPoint(0.13 + (seed % 7400) / 10000, 0.12 + ((seed >>> 8) % 7000) / 10000);
     const record = { element, seed, ...point, motion: null, busy: null, nextSwimAt: 0,
-      heading: null, speed: school.permanent ? 32 : 25 + seed % 12,
+      heading: null, facing: null, facingAt: null, speed: school.permanent ? 32 : 25 + seed % 12,
       readyAt: origin ? performance.now() + 2600 : 0 };
     for (let index = 0; index < school.count; index += 1) appendSchoolFish(record, Boolean(origin));
     schoolElements.set(school.id, record);
@@ -227,12 +233,20 @@ import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePat
     record.y = clamp(point.y, 0.035, 0.965);
     record.heading = point.heading;
     placeSchool(record);
-    record.element.style.setProperty("--school-tilt", (Math.sin(point.heading) * 10).toFixed(2) + "deg");
     record.element.style.setProperty("--wake-angle", point.heading + "rad");
     if (point.done) {
       record.motion = null;
       record.nextSwimAt = motion.start + motion.duration;
     }
+  }
+
+  function orientSchool(record, now) {
+    if (record.heading === null) return;
+    const elapsed = record.facingAt === null ? 0 : now - record.facingAt;
+    record.facing = facingPose(record.facing, record.heading, elapsed);
+    record.facingAt = now;
+    record.element.style.setProperty("--fish-heading", record.facing.angle.toFixed(5) + "rad");
+    record.element.style.setProperty("--fish-flank", record.facing.flank.toFixed(4));
   }
 
   function wander(record, now) {
@@ -269,7 +283,6 @@ import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePat
       parent.motion = null;
       parent.nextSwimAt = performance.now() + 300;
       parent.element.classList.remove("school--seeking", "school--inspecting", "school--feeding", "school--resting");
-      parent.element.style.setProperty("--school-tilt", "0deg");
     }
   }
 
@@ -366,6 +379,7 @@ import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePat
       }
       if (event.phase === "approach" && !parent.motion) {
         parent.element.classList.remove("school--seeking");
+        parent.heading = -Math.PI / 2;
         parent.element.style.setProperty("--inspect-duration", FEED_TIMING.inspect + "ms");
         parent.element.classList.add("school--inspecting");
         event.phase = "inspect";
@@ -402,6 +416,7 @@ import { FEED_TIMING, clamp, approachDuration, curvedPath, cruisePath, samplePat
       if (!school) continue;
       advanceSwim(record, now);
       wander(record, now);
+      orientSchool(record, now);
       if (!school.permanent) {
         const remaining = clamp((school.expiresAt - time) / (school.expiresAt - school.bornAt), 0, 1);
         const opacity = Math.min(0.88, remaining * 4.4).toFixed(3);
