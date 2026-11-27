@@ -139,7 +139,7 @@ html, body {
   white-space: pre-wrap;
   transform: translateX(-50%);
   transform-origin: 50% 100%;
-  animation: feed-settle 620ms ease-out both;
+  animation: feed-settle 620ms ease-out var(--settle-delay, 0ms) both;
 }
 
 .feed-echo__ripple {
@@ -168,8 +168,8 @@ html, body {
 .feed-echo--noticed .feed-echo__ripple::before,
 .feed-echo--noticed .feed-echo__ripple::after { animation-duration: 1.8s; }
 
-.feed-echo--eaten .feed-echo__text { animation: feed-consume var(--consume-duration, 2400ms) ease-in-out both; }
-.feed-echo--eaten .feed-echo__ripple { animation: feed-splash var(--consume-duration, 2400ms) ease-out both; }
+.feed-echo--eaten .feed-echo__text { animation: feed-consume var(--consume-duration, 2400ms) ease-in-out var(--phase-delay, 0ms) both; }
+.feed-echo--eaten .feed-echo__ripple { animation: feed-splash var(--consume-duration, 2400ms) ease-out var(--phase-delay, 0ms) both; }
 .feed-echo--eaten .feed-echo__ripple::before,
 .feed-echo--eaten .feed-echo__ripple::after { animation: none; }
 
@@ -242,9 +242,9 @@ html, body {
 }
 
 .school--seeking .school__glyph { animation-duration: 1.15s; }
-.school--inspecting .school__glyph { animation: fish-inspect var(--inspect-duration, 480ms) ease-in-out both; }
-.school--feeding .school__glyph { animation: fish-nibble var(--bite-duration, 800ms) ease-in-out var(--bite-count, 3); }
-.school--resting .school__glyph { animation: fish-rest var(--rest-duration, 460ms) ease-out both; }
+.school--inspecting .school__glyph { animation: fish-inspect var(--inspect-duration, 480ms) ease-in-out var(--phase-delay, 0ms) both; }
+.school--feeding .school__glyph { animation: fish-nibble var(--bite-duration, 800ms) ease-in-out var(--bite-count, 3) var(--phase-delay, 0ms); }
+.school--resting .school__glyph { animation: fish-rest var(--rest-duration, 460ms) ease-out var(--phase-delay, 0ms) both; }
 
 .feed-bag {
   position: absolute;

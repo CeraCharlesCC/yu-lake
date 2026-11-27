@@ -62,6 +62,9 @@ test("feed text is broadcast temporarily but never persisted with fish-school st
   assert.equal(feedEvent.parentId, "yu-lake-founder");
   assert.equal(observedEvent.parentId, feedEvent.parentId);
   assert.equal(observedEvent.text, secret);
+  assert.equal(observedEvent.startAt, feedEvent.startAt);
+  assert.ok(feedEvent.startAt >= feedEvent.createdAt + 500);
+  assert.equal(observedEvent.createdAt, feedEvent.createdAt);
   assert.ok(feedEventIndex >= 0 && feedEventIndex < stateIndex);
   assert.equal(observer.sent.some((message) => message.type === "feed-result"), false);
   assert.equal(persisted.length, 2);

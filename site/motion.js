@@ -127,3 +127,136 @@ export function facingPose(previous, heading, elapsedMs) {
     : side;
   return { angle, side, flank };
 }
+
+// Shared simulation space: screen dimensions affect projection, never the path.
+export const WORLD = Object.freeze({ width: 1000, height: 800 });
+export const FEED_LEAD_MS = 500;
+const RETURN_MS = 4000;
+const NEWBORN_MS = 2640;
+const FOUNDER_ID = "yu-lake-founder";
+
+export function hash32(value) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+// Avalanche the hash so adjacent waypoint indices/axes are not correlated.
+function random01(key) {
+  let value = hash32(key);
+  value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
+  value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
+  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
+}
+
+export function feedPoint(id) {
+  return { x: 0.28 + random01(id + ":feed:x") * 0.44,
+    y: 0.27 + random01(id + ":feed:y") * 0.47 };
+}
+
+function waypoint(id, index) {
+  if (index === 0 && id !== FOUNDER_ID) return feedPoint(id);
+  const x = random01(`${id}:${index}:x`);
+  const y = random01(`${id}:${index}:y`);
+  const farSide = (index & 1) ^ (hash32(id) & 1);
+  // Alternate halves on a school-specific axis to avoid tiny, nearly static legs.
+  return hash32(id) & 2
+    ? { x: 0.14 + x * 0.72, y: 0.14 + farSide * 0.42 + y * 0.24 }
+    : { x: 0.14 + farSide * 0.47 + x * 0.25, y: 0.14 + y * 0.66 };
+}
+
+const worldDistance = (a, b) => Math.hypot((b.x - a.x) * WORLD.width, (b.y - a.y) * WORLD.height);
+const worldHeading = (a, b) => Math.atan2((b.y - a.y) * WORLD.height, (b.x - a.x) * WORLD.width);
+const constrainWorld = (x, y) => ({ x: clamp(x, 0.10, 0.90), y: clamp(y, 0.10, 0.84) });
+
+function cruiseLeg(school, index, duration) {
+  const previous = waypoint(school.id, index - 1);
+  const from = waypoint(school.id, index);
+  const to = waypoint(school.id, index + 1);
+  const next = waypoint(school.id, index + 2);
+  const path = cruisePath(from, to, WORLD, school.bornAt + index * duration, 32,
+    worldHeading(previous, to), worldHeading(from, next), constrainWorld);
+  // A fixed, indexable timeline permits direct seeking even for the permanent founder.
+  path.duration = duration;
+  return path;
+}
+
+export function schoolPosition(school, now, cache = null) {
+  const duration = 14000 + hash32(school.id) % 8000;
+  const index = Math.floor(Math.max(0, now - school.bornAt) / duration);
+  let path = cache?.index === index && cache.id === school.id && cache.bornAt === school.bornAt ? cache.path : null;
+  if (!path) {
+    path = cruiseLeg(school, index, duration);
+    if (cache) Object.assign(cache, { index, id: school.id, bornAt: school.bornAt, path });
+  }
+  return samplePath(path, now, WORLD);
+}
+
+// Use only event timestamps and shared school data. Reservations live in the
+// browser for the duration of the animation, never in Durable Object storage.
+export function planFeed(event, schools, reservations) {
+  reservations = Array.from(reservations);
+  const desired = event.startAt;
+  const point = feedPoint(event.schoolId);
+  const candidates = [];
+  for (const school of schools.values()) {
+    if (school.id === event.schoolId || school.bornAt > event.createdAt) continue;
+    let startAt = desired;
+    for (const plan of reservations) {
+      if (plan.parentId === school.id || plan.schoolId === school.id) startAt = Math.max(startAt, plan.endAt);
+    }
+    if (startAt - desired > FEED_TIMING.waitingTimeout) continue;
+    const approachAt = startAt + FEED_TIMING.notice;
+    const from = schoolPosition(school, approachAt);
+    const duration = approachDuration(worldDistance(from, point));
+    const inspectAt = approachAt + duration;
+    const eatAt = inspectAt + FEED_TIMING.inspect;
+    const restAt = eatAt + FEED_TIMING.bite * FEED_TIMING.bites;
+    const birthAt = restAt + FEED_TIMING.rest;
+    const endAt = birthAt + RETURN_MS;
+    if (!school.permanent && school.expiresAt <= endAt) continue;
+    candidates.push({ schoolId: event.schoolId, parentId: school.id, startAt, approachAt, inspectAt,
+      eatAt, restAt, birthAt, endAt, point, distance: worldDistance(from, point),
+      approach: curvedPath(from, point, WORLD, approachAt, duration, 0.18, hash32(school.id) & 1 ? 1 : -1) });
+  }
+  candidates.sort((a, b) => a.startAt - b.startAt ||
+    Number(b.parentId === event.parentId) - Number(a.parentId === event.parentId) ||
+    Number(a.parentId === FOUNDER_ID) - Number(b.parentId === FOUNDER_ID) ||
+    a.distance - b.distance || (a.parentId < b.parentId ? -1 : a.parentId > b.parentId ? 1 : 0));
+  return candidates[0] || null;
+}
+
+export function feedPhase(plan, now) {
+  if (now < plan.startAt) return "queued";
+  if (now < plan.approachAt) return "notice";
+  if (now < plan.inspectAt) return "approach";
+  if (now < plan.eatAt) return "inspect";
+  if (now < plan.restAt) return "eating";
+  if (now < plan.birthAt) return "rest";
+  if (now < plan.endAt) return "return";
+  return "done";
+}
+
+function joinBase(point, base, elapsed, duration) {
+  const t = clamp(elapsed / duration, 0, 1);
+  const weight = t * t * (3 - 2 * t);
+  const x = point.x + (base.x - point.x) * weight;
+  const y = point.y + (base.y - point.y) * weight;
+  return { x, y, heading: t > 0.9 ? base.heading : worldHeading(point, base) };
+}
+
+export function parentPosition(plan, base, now) {
+  const phase = feedPhase(plan, now);
+  if (phase === "approach") return samplePath(plan.approach, now, WORLD);
+  if (phase === "inspect" || phase === "eating" || phase === "rest") return { ...plan.point, heading: -Math.PI / 2 };
+  if (phase === "return") return joinBase(plan.point, base, now - plan.birthAt, RETURN_MS);
+  return base;
+}
+
+export function newbornPosition(plan, base, now) {
+  return now >= plan.birthAt && now < plan.birthAt + NEWBORN_MS
+    ? joinBase(plan.point, base, now - plan.birthAt, NEWBORN_MS) : base;
+}

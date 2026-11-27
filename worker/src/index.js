@@ -283,7 +283,7 @@ export class Room {
     await this.scheduleNextAlarm();
     this.send(socket, { type: "feed-result", requestId, accepted: true });
     // Share the submitted text as a transient event; never persist it with the school.
-    this.broadcast({ type: "feed-event", schoolId: school.id, parentId, createdAt: now, text });
+    this.broadcast({ type: "feed-event", schoolId: school.id, parentId, createdAt: now, startAt: Date.now() + 500, text });
     this.broadcastState();
   }
 
