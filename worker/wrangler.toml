@@ -6,6 +6,8 @@ workers_dev = true
 # GitHub Pages origin for this project.
 [vars]
 ALLOWED_ORIGINS = "https://ceracharlescc.github.io"
+# Comma-separated exact room names; an empty value denies all rooms.
+ALLOWED_ROOMS = "global"
 
 [[durable_objects.bindings]]
 name = "ROOMS"

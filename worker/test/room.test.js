@@ -1,13 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Room } from "../src/index.js";
+import worker, { Room } from "../src/index.js";
 
 function createSocket() {
   let attachment = {
-    peerId: "test-peer-0001",
-    lastFeedAt: 0,
-    feedWindowStartedAt: Date.now(),
-    feedCount: 0
+    peerId: "test-peer-0001"
   };
   const sent = [];
   return {
@@ -20,10 +17,13 @@ function createSocket() {
   };
 }
 
-function createContext(sockets, initialSchools = []) {
+const roomEnv = { ROOMS: { idFromName: (name) => name } };
+
+function createContext(sockets, initialSchools = [], name = "global") {
   const stored = new Map([["schools", structuredClone(initialSchools)]]);
   const writes = { schools: 0, setAlarm: 0, deleteAlarm: 0 };
   const ctx = {
+    id: { equals: (other) => name === other },
     stored,
     writes,
     storage: {
@@ -43,7 +43,7 @@ test("feed text is broadcast temporarily but never persisted with fish-school st
   const socket = createSocket();
   const observer = createSocket();
   const ctx = createContext([socket, observer]);
-  const room = new Room(ctx, {});
+  const room = new Room(ctx, roomEnv);
   await room.ready;
   socket.sent.length = 0;
   observer.sent.length = 0;
@@ -98,7 +98,7 @@ test("the founder is seeded once, persists forever, and does not schedule expiry
     expiresAt: 2
   };
   const ctx = createContext([], [expiredSchool]);
-  const room = new Room(ctx, {});
+  const room = new Room(ctx, roomEnv);
   await room.ready;
 
   const founders = room.schools.filter((school) => school.id === "yu-lake-founder");
@@ -110,7 +110,7 @@ test("the founder is seeded once, persists forever, and does not schedule expiry
   assert.equal(ctx.stored.has("alarm"), false);
 
   const originalBornAt = founders[0].bornAt;
-  const restartedRoom = new Room(ctx, {});
+  const restartedRoom = new Room(ctx, roomEnv);
   await restartedRoom.ready;
   assert.equal(restartedRoom.schools.filter((school) => school.id === "yu-lake-founder").length, 1);
   assert.equal(restartedRoom.schools.find((school) => school.id === "yu-lake-founder").bornAt, originalBornAt);
@@ -128,12 +128,12 @@ test("the founder is never removed when the room reaches its school limit", asyn
     species: "yu",
     count: 2,
     size: 1,
-    bornAt: now + index,
+    bornAt: now - 600_000 + index,
     expiresAt: now + 600_000 + index
   }));
   const socket = createSocket();
   const ctx = createContext([socket], initialSchools);
-  const room = new Room(ctx, {});
+  const room = new Room(ctx, roomEnv);
   await room.ready;
 
   assert.equal(room.schools.length, 24);
@@ -164,7 +164,7 @@ test("living descendants eat subsequent feed; expired fish never do", async () =
     { id: "dead", species: "yu", count: 2, size: 1, bornAt: now - 1000, expiresAt: now - 1 }
   ];
   const socket = createSocket();
-  const room = new Room(createContext([socket], initialSchools), {});
+  const room = new Room(createContext([socket], initialSchools), roomEnv);
   await room.ready;
   assert.equal(room.schools.find(school => school.id === "living").species, "yu");
   assert.equal(room.schools.find(school => school.id === "dying").species, "yu");
@@ -172,7 +172,7 @@ test("living descendants eat subsequent feed; expired fish never do", async () =
   assert.equal(socket.sent.find(message => message.type === "feed-event").parentId, "living");
   assert.ok(room.schools.every(school => school.species === "yu"));
   const otherSocket = createSocket();
-  const emptyRoom = new Room(createContext([otherSocket], [initialSchools[1]]), {});
+  const emptyRoom = new Room(createContext([otherSocket], [initialSchools[1]]), roomEnv);
   await emptyRoom.ready;
   await emptyRoom.handleMessage(otherSocket, JSON.stringify({ type: "feed", requestId: "fallback", text: "food" }));
   assert.equal(otherSocket.sent.find(message => message.type === "feed-event").parentId, "yu-lake-founder");
@@ -183,7 +183,7 @@ test("unchanged hibernation wake and later-expiring feed do not write the same a
   t.mock.method(Date, "now", () => now);
   const socket = createSocket();
   const ctx = createContext([socket]);
-  let room = new Room(ctx, {});
+  let room = new Room(ctx, roomEnv);
   await room.ready;
   await room.webSocketMessage(socket, JSON.stringify({ type: "feed", requestId: "first", text: "a" }));
   const firstExpiry = ctx.stored.get("alarm");
@@ -191,7 +191,7 @@ test("unchanged hibernation wake and later-expiring feed do not write the same a
 
   socket.sent.length = 0;
   now += 1000;
-  room = new Room(ctx, {});
+  room = new Room(ctx, roomEnv);
   await room.ready;
   assert.deepEqual(ctx.writes, { schools: 2, setAlarm: 1, deleteAlarm: 0 });
   assert.deepEqual(socket.sent, []);
@@ -204,7 +204,7 @@ test("unchanged hibernation wake and later-expiring feed do not write the same a
   now = firstExpiry;
   socket.sent.length = 0;
   ctx.stored.delete("alarm"); // Simulate the runtime consuming the alarm.
-  room = new Room(ctx, {});
+  room = new Room(ctx, roomEnv);
   await room.ready;
   await room.alarm();
   assert.deepEqual(ctx.writes, { schools: 4, setAlarm: 2, deleteAlarm: 0 });
@@ -223,13 +223,13 @@ test("unchanged hibernation wake and later-expiring feed do not write the same a
   assert.deepEqual(socket.sent[0].upserted, []);
 });
 
-test("feed rate limit allows eight feeds per five-minute window and survives wake", async (t) => {
+test("room feed rate limit allows eight feeds per rolling five-minute window and survives wake", async (t) => {
   const start = 1_000_000;
   let now = start;
   t.mock.method(Date, "now", () => now);
   const socket = createSocket();
   const ctx = createContext([socket]);
-  let room = new Room(ctx, {});
+  let room = new Room(ctx, roomEnv);
   await room.ready;
   async function feed() {
     await room.webSocketMessage(socket, JSON.stringify({ type: "feed", requestId: String(now), text: "a" }));
@@ -240,11 +240,95 @@ test("feed rate limit allows eight feeds per five-minute window and survives wak
     assert.equal((await feed()).accepted, true);
   }
   now = start + 60_000;
-  room = new Room(ctx, {});
+  room = new Room(ctx, roomEnv);
   await room.ready;
   assert.equal((await feed()).accepted, false);
   now = start + 299_999;
   assert.match((await feed()).reason, /5分/);
   now = start + 300_000;
   assert.equal((await feed()).accepted, true);
+});
+
+test("room allowlist rejects unknown rooms before touching Durable Objects", async () => {
+  const calls = [];
+  const env = {
+    ROOMS: {
+      idFromName(name) { calls.push(name); return name; },
+      get(id) { return { fetch: () => new Response(id) }; }
+    }
+  };
+  const connect = (name, vars = {}) => worker.fetch(new Request(
+    "https://example.test/ws/" + name + "?id=test-peer-0001",
+    { headers: { Upgrade: "websocket" } }
+  ), { ...env, ...vars });
+
+  assert.equal((await connect("random")).status, 403);
+  assert.equal((await connect("Global")).status, 403);
+  assert.equal((await connect("%ZZ")).status, 400);
+  assert.equal((await connect("foo%2Fbar")).status, 400);
+  assert.equal((await connect("global", { ALLOWED_ROOMS: "" })).status, 403);
+  assert.equal((await connect("global", { ALLOWED_ROOMS: "other,*" })).status, 403);
+  assert.deepEqual(calls, []);
+
+  assert.equal(await (await connect("global")).text(), "global");
+  assert.equal(await (await connect("other", { ALLOWED_ROOMS: " global, other " })).text(), "other");
+  assert.equal(await (await connect("%67lobal")).text(), "global");
+  assert.deepEqual(calls, ["global", "other", "global"]);
+});
+
+test("a socket in a removed room cannot feed after a configuration change", async () => {
+  const socket = createSocket();
+  const ctx = createContext([socket], [], "other");
+  const room = new Room(ctx, roomEnv);
+  await room.ready;
+  const writes = { ...ctx.writes };
+  await room.webSocketMessage(socket, JSON.stringify({ type: "feed", requestId: "removed", text: "a" }));
+  assert.equal(socket.readyState, WebSocket.CLOSED);
+  assert.deepEqual(ctx.writes, writes);
+});
+
+test("room quota is shared across concurrent peers, reconnects and room wakes, without extra writes", async (t) => {
+  const start = 1_000_000;
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  const sockets = [createSocket(), createSocket()];
+  const ctx = createContext(sockets);
+  let room = new Room(ctx, roomEnv);
+  await room.ready;
+  const feed = async (socket, text = "a") => {
+    await room.webSocketMessage(socket, JSON.stringify({ type: "feed", requestId: "test", text }));
+    return socket.sent.filter(message => message.type === "feed-result").at(-1);
+  };
+  const simultaneous = await Promise.all(sockets.map(socket => feed(socket)));
+  assert.equal(simultaneous.filter(result => result.accepted).length, 1);
+  assert.match(simultaneous.find(result => !result.accepted).reason, /送信間隔/);
+
+  for (let index = 1; index < 8; index++) {
+    now = start + index * 1000;
+    assert.equal((await feed(sockets[index % 2])).accepted, true);
+  }
+  const writes = { ...ctx.writes };
+  assert.deepEqual(writes, { schools: 9, setAlarm: 1, deleteAlarm: 0 });
+  sockets.splice(0, 2, createSocket());
+  now = start + 60_000;
+  room = new Room(ctx, roomEnv);
+  await room.ready;
+  assert.equal((await feed(sockets[0])).accepted, false);
+  assert.match((await feed(sockets[0])).reason, /5分/);
+  assert.deepEqual(ctx.writes, writes);
+
+  // A separate room has an independent quota.
+  const other = createSocket();
+  const otherRoom = new Room(createContext([other], [], "other"), { ...roomEnv, ALLOWED_ROOMS: "global,other" });
+  await otherRoom.webSocketMessage(other, JSON.stringify({ type: "feed", requestId: "other", text: "a" }));
+  assert.equal(other.sent.find(message => message.type === "feed-result").accepted, true);
+
+  now = start + 300_000;
+  assert.equal((await feed(sockets[0], "")).accepted, false);
+  assert.deepEqual(ctx.writes, writes);
+  assert.equal((await feed(sockets[0])).accepted, true);
+  now += 900;
+  assert.equal((await feed(sockets[0])).accepted, false);
+  now += 100;
+  assert.equal((await feed(sockets[0])).accepted, true);
 });

@@ -24,6 +24,8 @@ npm run dev -- --var ALLOWED_ORIGINS:http://localhost:4173
 
 `site/config.js` の `signalUrl` を `http://localhost:8787` に変更し、`http://localhost:4173` を開いてください。接続せずに表示だけ確認する場合は `signalUrl` を空にします。
 
+接続できるルームは Worker の `ALLOWED_ROOMS`（デプロイ時の変数、カンマ区切りの完全一致）で指定します。未設定時は `global` のみです。餌やりは接続ごとではなくルーム全体で制限し、接続し直しても上限を回避できないようにしています。
+
 ## クレジット
 
 SCP-132-JP「紙魚入る」（locker）に着想を得た非公式ファン作品です。詳細は [CREDITS.md](./CREDITS.md) を参照してください。

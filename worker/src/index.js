@@ -31,6 +31,11 @@ function isValidRoom(value) {
   return typeof value === "string" && ROOM_PATTERN.test(value);
 }
 
+function allowedRoomNames(env) {
+  return String(env.ALLOWED_ROOMS ?? "global").split(",")
+    .map((name) => name.trim()).filter(isValidRoom);
+}
+
 function hashText(value) {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -131,8 +136,11 @@ export default {
       return new Response("WebSocket upgrade required", { status: 426 });
     }
 
-    const roomName = decodeURIComponent(match[1]);
+    let roomName;
+    try { roomName = decodeURIComponent(match[1]); }
+    catch (_error) { return new Response("Invalid room", { status: 400 }); }
     if (!isValidRoom(roomName)) return new Response("Invalid room", { status: 400 });
+    if (!allowedRoomNames(env).includes(roomName)) return new Response("Room not allowed", { status: 403 });
 
     const allowedOrigins = String(env.ALLOWED_ORIGINS || "")
       .split(",")
@@ -154,7 +162,8 @@ export default {
 export class Room {
   constructor(ctx, env) {
     this.ctx = ctx;
-    this.env = env;
+    // Also enforce the deployment allowlist on sockets surviving a configuration change.
+    this.allowed = allowedRoomNames(env).some((name) => ctx.id.equals(env.ROOMS.idFromName(name)));
     this.schools = [];
     this.stateQueue = Promise.resolve();
     this.ready = ctx.blockConcurrencyWhile(async () => {
@@ -174,6 +183,7 @@ export class Room {
   }
 
   async fetch(request) {
+    if (!this.allowed) return new Response("Room not allowed", { status: 403 });
     await this.ready;
     const peerId = new URL(request.url).searchParams.get("id");
     if (!isValidPeerId(peerId)) return new Response("A valid peer id is required", { status: 400 });
@@ -188,12 +198,7 @@ export class Room {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, ["aquarium"]);
-    server.serializeAttachment({
-      peerId,
-      lastFeedAt: 0,
-      feedWindowStartedAt: Date.now(),
-      feedCount: 0
-    });
+    server.serializeAttachment({ peerId });
 
     const connections = activeSockets.length + 1;
     this.send(server, this.stateMessage(connections));
@@ -221,6 +226,10 @@ export class Room {
   }
 
   async handleMessage(socket, message) {
+    if (!this.allowed) {
+      try { socket.close(1008, "room not allowed"); } catch (_error) { /* Already closed. */ }
+      return;
+    }
     await this.ready;
     if (typeof message !== "string") return;
 
@@ -237,7 +246,7 @@ export class Room {
       try { socket.close(1008, "message rate limit"); } catch (_error) { /* Already closed. */ }
       return;
     }
-    socket.serializeAttachment({ ...attachment, messageWindowStartedAt, messageCount });
+    socket.serializeAttachment({ peerId: attachment.peerId, messageWindowStartedAt, messageCount });
 
     if (message.length > MAX_FRAME_LENGTH) {
       try { socket.close(1009, "message too large"); } catch (_error) { /* Already closed. */ }
@@ -262,24 +271,18 @@ export class Room {
     const length = Array.from(text).length;
     if (length < 1 || length > MAX_FEED_LENGTH) return reject("入力は1〜500文字にしてください。");
 
-    const lastFeedAt = Number(attachment.lastFeedAt) || 0;
-    let feedWindowStartedAt = Number(attachment.feedWindowStartedAt) || now;
-    let feedCount = Number(attachment.feedCount) || 0;
-    if (now - feedWindowStartedAt >= FEED_WINDOW_MS) {
-      feedWindowStartedAt = now;
-      feedCount = 0;
+    // Each accepted feed creates one school. The minimum lifetime exceeds the
+    // quota window, and capacity retains more descendants than the window quota.
+    // Therefore recent births are the room's durable rate-limit history, with
+    // no separate storage, writes, timers, or per-peer feed counters needed.
+    let recentFeeds = 0;
+    for (const item of this.schools) {
+      if (item.id === FOUNDER_ID) continue;
+      const age = now - item.bornAt;
+      if (age < MIN_FEED_INTERVAL_MS) return reject("ルーム全体の送信間隔が短すぎます。少し待ってください。");
+      if (age < FEED_WINDOW_MS) recentFeeds++;
     }
-    const nextAttachment = {
-      peerId: attachment.peerId,
-      lastFeedAt,
-      feedWindowStartedAt,
-      feedCount,
-      messageWindowStartedAt,
-      messageCount
-    };
-    socket.serializeAttachment(nextAttachment);
-    if (now - lastFeedAt < MIN_FEED_INTERVAL_MS) return reject("送信間隔が短すぎます。少し待ってください。");
-    if (feedCount >= MAX_FEEDS_PER_WINDOW) return reject("5分あたりの送信上限に達しました。");
+    if (recentFeeds >= MAX_FEEDS_PER_WINDOW) return reject("ルーム全体の5分あたりの送信上限に達しました。");
 
     let school;
     try {
@@ -298,12 +301,6 @@ export class Room {
     const parentId = parent?.id || FOUNDER_ID;
     this.schools.push(school);
     this.schools = keepFounderAndNewestSchools(this.schools, now);
-
-    socket.serializeAttachment({
-      ...nextAttachment,
-      lastFeedAt: now,
-      feedCount: feedCount + 1
-    });
 
     await this.persistSchools();
     await this.scheduleNextAlarm();
